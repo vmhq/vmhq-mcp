@@ -74,13 +74,13 @@ const serviceRequestSchema = {
 };
 
 const apiReferenceSchema = {
-  group: z.string().optional().describe("Optional endpoint group, for example entries, qemu, bookmarks or memos."),
+  group: z.string().optional().describe("Optional endpoint group, for example entries, qemu or bookmarks."),
   search: z.string().optional().describe("Optional case-insensitive text search across operationId, path and summary."),
 };
 
 const apiOperationSchema = {
   operationId: z.string().min(1).describe("Operation ID from the matching *_api_reference tool."),
-  pathParams: z.record(z.string(), z.union([z.string(), z.number()])).optional().describe("Values for path placeholders such as {node}, {vmid}, {memo}."),
+  pathParams: z.record(z.string(), z.union([z.string(), z.number()])).optional().describe("Values for path placeholders such as {node}, {vmid}, {entryID}."),
   ...commonRequestFields,
 };
 

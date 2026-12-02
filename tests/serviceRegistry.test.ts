@@ -89,8 +89,8 @@ describe("proxmox insecure TLS", () => {
 
   test("other services are unaffected by the flag", () => {
     const service = serviceFromRegistryEntry(
-      entryFor("memos"),
-      makeReadEnv({ MEMOS_BASE_URL: "https://192.168.3.10", PROXMOX_INSECURE_TLS: "true" }),
+      entryFor("miniflux"),
+      makeReadEnv({ MINIFLUX_BASE_URL: "https://192.168.3.10", PROXMOX_INSECURE_TLS: "true" }),
     );
     expect(service?.insecureTls).toBe(false);
   });

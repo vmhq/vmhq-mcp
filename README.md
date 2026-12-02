@@ -10,7 +10,6 @@ The server protects the MCP endpoint with its own bearer token (`MCP_ACCESS_TOKE
 - Karakeep
 - SearXNG
 - Proxmox
-- Memos
 - AdGuard Home
 
 Each service's real URL is configured only in `.env`. Every service is optional: if you don't define its `*_BASE_URL`, the MCP server starts normally and simply doesn't register that service's tools.
@@ -108,13 +107,11 @@ MINIFLUX_BASE_URL=https://miniflux.example.com
 KARAKEEP_BASE_URL=https://karakeep.example.com
 SEARXNG_BASE_URL=https://searxng.example.com
 PROXMOX_BASE_URL=https://proxmox.example.com
-MEMOS_BASE_URL=https://memos.example.com
 ADGUARD_BASE_URL=https://adguard.example.com
 
 # Service credentials
 MINIFLUX_TOKEN=
 KARAKEEP_TOKEN=
-MEMOS_TOKEN=
 ADGUARD_USERNAME=
 ADGUARD_PASSWORD=
 
@@ -303,7 +300,6 @@ For each service:
 - `searxng_api_reference`, `searxng_operation`, `searxng_request`
 - `proxmox_api_reference`, `proxmox_operation`, `proxmox_request`
 - `proxmox_lxc_list`, `proxmox_lxc_exec`, `proxmox_node_exec`, `proxmox_job_status` — SSH shell tools (enabled by `PROXMOX_SSH_HOST`)
-- `memos_api_reference`, `memos_operation`, `memos_request`
 - `adguard_api_reference`, `adguard_operation`, `adguard_request`
 
 Recommended agent workflow:
@@ -453,7 +449,6 @@ The local catalogue was built from the official documentation reviewed on 2026-0
 - Karakeep API: https://docs.karakeep.app/api/karakeep-api/
 - SearXNG Search API: https://docs.searxng.org/dev/search_api.html
 - Proxmox VE API viewer/docs: https://pve.proxmox.com/pve-docs/api-viewer/index.html
-- Memos API latest: https://usememos.com/docs/api/latest
 - AdGuard Home API (OpenAPI spec): https://github.com/AdguardTeam/AdGuardHome/tree/master/openapi
 
 ## Security changes (2026-09-27)

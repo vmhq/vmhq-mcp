@@ -1,6 +1,6 @@
 ---
 name: vmhq-mcp
-description: Use when the user asks to work with their personal VMHQ MCP services, including Miniflux, Karakeep, SearXNG, Proxmox, Memos, and AdGuard Home.
+description: Use when the user asks to work with their personal VMHQ MCP services, including Miniflux, Karakeep, SearXNG, Proxmox, and AdGuard Home.
 ---
 
 # VMHQ MCP
@@ -13,7 +13,6 @@ Use the `vmhq` MCP server for personal infrastructure and self-hosted service ta
 - Karakeep: saved links and knowledge capture.
 - SearXNG: private metasearch.
 - Proxmox: VM and node operations.
-- Memos: notes and memo workflows.
 - AdGuard Home: DNS filtering, query log, stats, and DHCP operations.
 
 ## Workflow

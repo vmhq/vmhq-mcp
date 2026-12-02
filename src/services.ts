@@ -3,7 +3,6 @@ export type ServiceId =
   | "karakeep"
   | "searxng"
   | "proxmox"
-  | "memos"
   | "adguard";
 
 export type ServiceAuth =

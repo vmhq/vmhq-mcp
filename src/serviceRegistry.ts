@@ -186,15 +186,6 @@ export const SERVICE_REGISTRY: ServiceRegistryEntry[] = [
     insecureTlsEnv: "PROXMOX_INSECURE_TLS",
   },
   {
-    id: "memos",
-    title: "Memos",
-    baseUrlEnv: "MEMOS_BASE_URL",
-    auth: bearerAuth("MEMOS_TOKEN"),
-    // Memos 26.10.0 dropped the /api/v1 prefix; /api/v1 now answers 410 Gone.
-    defaultPathPrefix: "/api",
-    pingPath: "/api/instance/profile",
-  },
-  {
     id: "adguard",
     title: "AdGuard Home",
     baseUrlEnv: "ADGUARD_BASE_URL",
