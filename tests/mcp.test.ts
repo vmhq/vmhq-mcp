@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createMcpServer, operationBody, type SessionStore, type ToolTier } from "../src/mcp.js";
+import { generateOpenApiSpec } from "../src/openapi.js";
 import type { ApiEndpoint } from "../src/apiCatalog.js";
 import type { ProxmoxSshConfig } from "../src/sshClient.js";
 import type { ServiceDefinition } from "../src/services.js";
@@ -393,5 +394,58 @@ describe("vmhq_sessions", () => {
     } finally {
       await client.close();
     }
+  });
+});
+
+describe("disabled services are not exposed", () => {
+  test("tools, vmhq_status, vmhq_find_operation, and OpenAPI omit disabled services completely", async () => {
+    const server = createMcpServer({
+      services: [searxng],
+      iconUrl: "https://x/icon.svg",
+      tier: "read",
+    });
+    const client = new Client({ name: "test", version: "0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+    try {
+      const { tools } = await client.listTools();
+      const toolNames = tools.map((t) => t.name);
+      const disabledIds = ["miniflux", "karakeep", "proxmox", "adguard", "telltaledns"];
+
+      for (const id of disabledIds) {
+        expect(toolNames.some((name) => name.startsWith(`${id}_`))).toBe(false);
+      }
+
+      // Tool descriptions for enabled services should not leak disabled services.
+      const serializedTools = JSON.stringify(tools).toLowerCase();
+      for (const id of disabledIds) {
+        expect(serializedTools).not.toContain(id);
+      }
+
+      // vmhq_status only reports enabled services and omits disabledServices.
+      const statusRes = await client.callTool({ name: "vmhq_status", arguments: {} });
+      const statusText = (statusRes.content as Array<{ text: string }>)[0]!.text;
+      const status = JSON.parse(statusText) as Record<string, unknown>;
+      expect(status.enabledServices).toEqual(["searxng"]);
+      expect("disabledServices" in status).toBe(false);
+      expect("proxmoxSsh" in status).toBe(false);
+      for (const id of disabledIds) {
+        expect(statusText.toLowerCase()).not.toContain(id);
+      }
+
+      // vmhq_find_operation never returns operations from disabled services.
+      const findRes = await client.callTool({ name: "vmhq_find_operation", arguments: { query: "dns" } });
+      const found = JSON.parse((findRes.content as Array<{ text: string }>)[0]!.text) as { total: number; results: unknown[] };
+      expect(found.total).toBe(0);
+      expect(found.results).toEqual([]);
+    } finally {
+      await client.close();
+    }
+
+    // OpenAPI spec also omits disabled services.
+    const spec = generateOpenApiSpec([searxng], "https://mcp.example.com");
+    expect(spec.tags.map((t) => t.name)).toEqual(["SearXNG"]);
+    expect(Object.keys(spec.paths).every((p) => p.startsWith("/searxng/"))).toBe(true);
   });
 });

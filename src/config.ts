@@ -3,7 +3,7 @@ import { allowedRedirectHosts } from "./oauth/redirectUri.js";
 import { log } from "./logger.js";
 import { STATIC_TOKEN_TIERS, type StaticTokenTier } from "./mcpEndpoints.js";
 import { adminClientIds } from "./oauth/adminClients.js";
-import { isPrivateHost, serviceFromRegistryEntry, SERVICE_REGISTRY } from "./serviceRegistry.js";
+import { isEnvEnabled, isPrivateHost, serviceFromRegistryEntry, SERVICE_REGISTRY } from "./serviceRegistry.js";
 import { isAllowedShell, type ProxmoxSshConfig } from "./sshClient.js";
 import { trustedIpHeader } from "./rateLimit.js";
 import type { PocketIdConfig } from "./oauth.js";
@@ -93,11 +93,14 @@ function parseVmidList(raw: string): number[] | undefined {
 }
 
 /**
- * SSH tools are enabled by setting PROXMOX_SSH_HOST. They hand an agent a real
- * shell on the hypervisor, so the host key is pinned unless the node sits on a
- * private network, mirroring how PROXMOX_INSECURE_TLS is gated.
+ * SSH tools are enabled by setting PROXMOX_SSH_HOST (unless PROXMOX_SSH_ENABLED
+ * is false). They hand an agent a real shell on the hypervisor, so the host key
+ * is pinned unless the node sits on a private network, mirroring how
+ * PROXMOX_INSECURE_TLS is gated.
  */
 export function loadProxmoxSshConfig(): ProxmoxSshConfig | undefined {
+  if (!isEnvEnabled("PROXMOX_SSH_ENABLED", readEnv)) return undefined;
+
   const host = readEnv("PROXMOX_SSH_HOST").trim();
   if (!host) return undefined;
 

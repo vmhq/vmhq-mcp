@@ -6,6 +6,8 @@ export type ServiceRegistryEntry = {
   defaultPathPrefix: string;
   baseUrlEnv?: string;
   defaultBaseUrl?: string;
+  /** Optional boolean env var (`true`/`false`/`1`/`0`) that disables the service when false, even if `baseUrlEnv` is set. */
+  enabledEnv?: string;
   enabledWhenEnv?: string;
   auth: ServiceAuth | ((readEnv: (name: string, fallback?: string) => string) => ServiceAuth);
   /** Optional read-only credential for the read tier; see ServiceDefinition.readAuth. */
@@ -16,6 +18,29 @@ export type ServiceRegistryEntry = {
   /** Env var that, when truthy, disables TLS verification for this service alone. */
   insecureTlsEnv?: string;
 };
+
+const TRUTHY_FLAG_VALUES = new Set(["true", "1", "yes", "on"]);
+const FALSY_FLAG_VALUES = new Set(["false", "0", "no", "off"]);
+
+/**
+ * Parses an optional `*_ENABLED` boolean flag. Unset or empty defaults to true
+ * so existing configurations that only set `*_BASE_URL` / `PROXMOX_SSH_HOST`
+ * keep working, while invalid values fail fast at startup instead of silently
+ * leaving a service exposed.
+ */
+export function isEnvEnabled(
+  envName: string,
+  readEnv: (name: string, fallback?: string) => string,
+): boolean {
+  const trimmed = readEnv(envName).trim();
+  if (!trimmed) return true;
+
+  const lower = trimmed.toLowerCase();
+  if (TRUTHY_FLAG_VALUES.has(lower)) return true;
+  if (FALSY_FLAG_VALUES.has(lower)) return false;
+
+  throw new Error(`${envName} must be a boolean (true/false/1/0). Got: ${trimmed}`);
+}
 
 /**
  * Hosts for which disabling TLS verification is acceptable: loopback, RFC1918
@@ -162,6 +187,7 @@ export const SERVICE_REGISTRY: ServiceRegistryEntry[] = [
     id: "miniflux",
     title: "Miniflux",
     baseUrlEnv: "MINIFLUX_BASE_URL",
+    enabledEnv: "MINIFLUX_ENABLED",
     auth: minifluxAuth,
     defaultPathPrefix: "/v1",
     pingPath: "/v1/me",
@@ -170,6 +196,7 @@ export const SERVICE_REGISTRY: ServiceRegistryEntry[] = [
     id: "karakeep",
     title: "Karakeep",
     baseUrlEnv: "KARAKEEP_BASE_URL",
+    enabledEnv: "KARAKEEP_ENABLED",
     auth: bearerAuth("KARAKEEP_TOKEN"),
     defaultPathPrefix: "/api/v1",
     pingPath: "/api/v1/lists",
@@ -178,6 +205,7 @@ export const SERVICE_REGISTRY: ServiceRegistryEntry[] = [
     id: "searxng",
     title: "SearXNG",
     baseUrlEnv: "SEARXNG_BASE_URL",
+    enabledEnv: "SEARXNG_ENABLED",
     auth: { type: "none" },
     defaultPathPrefix: "/",
     pingPath: "/",
@@ -186,6 +214,7 @@ export const SERVICE_REGISTRY: ServiceRegistryEntry[] = [
     id: "proxmox",
     title: "Proxmox",
     baseUrlEnv: "PROXMOX_BASE_URL",
+    enabledEnv: "PROXMOX_ENABLED",
     auth: proxmoxAuth,
     readAuth: proxmoxReadAuth,
     defaultPathPrefix: "/api2/json",
@@ -197,6 +226,7 @@ export const SERVICE_REGISTRY: ServiceRegistryEntry[] = [
     id: "adguard",
     title: "AdGuard Home",
     baseUrlEnv: "ADGUARD_BASE_URL",
+    enabledEnv: "ADGUARD_ENABLED",
     auth: adguardAuth,
     defaultPathPrefix: "/control",
     pingPath: "/control/status",
@@ -205,6 +235,7 @@ export const SERVICE_REGISTRY: ServiceRegistryEntry[] = [
     id: "telltaledns",
     title: "TelltaleDNS",
     baseUrlEnv: "TELLTALEDNS_BASE_URL",
+    enabledEnv: "TELLTALEDNS_ENABLED",
     auth: bearerAuth("TELLTALEDNS_TOKEN"),
     readAuth: telltalednsReadAuth,
     defaultPathPrefix: "/api/v1",
@@ -217,11 +248,15 @@ export function serviceFromRegistryEntry(
   entry: ServiceRegistryEntry,
   readEnv: (name: string, fallback?: string) => string,
 ): ServiceDefinition | undefined {
-  if (entry.enabledWhenEnv && !readEnv(entry.enabledWhenEnv)) {
+  if (entry.enabledEnv && !isEnvEnabled(entry.enabledEnv, readEnv)) {
     return undefined;
   }
 
-  const baseUrl = entry.baseUrlEnv ? readEnv(entry.baseUrlEnv, entry.defaultBaseUrl) : entry.defaultBaseUrl ?? "";
+  if (entry.enabledWhenEnv && !readEnv(entry.enabledWhenEnv).trim()) {
+    return undefined;
+  }
+
+  const baseUrl = (entry.baseUrlEnv ? readEnv(entry.baseUrlEnv, entry.defaultBaseUrl) : entry.defaultBaseUrl ?? "").trim();
   if (!baseUrl) {
     return undefined;
   }

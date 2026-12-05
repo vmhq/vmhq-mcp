@@ -240,3 +240,70 @@ describe("telltaledns instance", () => {
     expect(catalog.endpoints.find((e) => e.operationId === "support_package_map")?.destructive).toBe(true);
   });
 });
+
+describe("service enabled flags", () => {
+  test("every registry entry declares its <SERVICE>_ENABLED flag", () => {
+    for (const entry of SERVICE_REGISTRY) {
+      expect(entry.enabledEnv).toBe(`${entry.id.toUpperCase()}_ENABLED`);
+    }
+  });
+
+  test("disables a service when <SERVICE>_ENABLED is false/0/no/off even if *_BASE_URL is set", () => {
+    for (const value of ["false", "FALSE", " 0 ", "no", "off"]) {
+      const service = serviceFromRegistryEntry(
+        entryFor("adguard"),
+        makeReadEnv({
+          ADGUARD_BASE_URL: "https://adguard.example.com",
+          ADGUARD_USERNAME: "admin",
+          ADGUARD_PASSWORD: "secret",
+          ADGUARD_ENABLED: value,
+        }),
+      );
+      expect(service).toBeUndefined();
+    }
+  });
+
+  test("keeps a service enabled when <SERVICE>_ENABLED is unset, empty, or truthy", () => {
+    for (const value of [undefined, "", "   ", "true", "TRUE", "1", "yes", "on"]) {
+      const env: Record<string, string> = {
+        ADGUARD_BASE_URL: "https://adguard.example.com",
+        ...(value === undefined ? {} : { ADGUARD_ENABLED: value }),
+      };
+      expect(serviceFromRegistryEntry(entryFor("adguard"), makeReadEnv(env))?.id).toBe("adguard");
+    }
+  });
+
+  test("treats a whitespace-only *_BASE_URL as disabled", () => {
+    const service = serviceFromRegistryEntry(
+      entryFor("miniflux"),
+      makeReadEnv({ MINIFLUX_BASE_URL: "   " }),
+    );
+    expect(service).toBeUndefined();
+  });
+
+  test("skips credential and TLS validation when the service is explicitly disabled", () => {
+    expect(() =>
+      serviceFromRegistryEntry(
+        entryFor("proxmox"),
+        makeReadEnv({
+          PROXMOX_BASE_URL: "https://pve.example.com:8006",
+          PROXMOX_TOKEN_ID: "root@pam!mcp",
+          PROXMOX_INSECURE_TLS: "true",
+          PROXMOX_ENABLED: "false",
+        }),
+      ),
+    ).not.toThrow();
+  });
+
+  test("rejects an invalid boolean value so a typo cannot silently leave a service exposed", () => {
+    expect(() =>
+      serviceFromRegistryEntry(
+        entryFor("adguard"),
+        makeReadEnv({
+          ADGUARD_BASE_URL: "https://adguard.example.com",
+          ADGUARD_ENABLED: "flase",
+        }),
+      ),
+    ).toThrow("ADGUARD_ENABLED must be a boolean");
+  });
+});

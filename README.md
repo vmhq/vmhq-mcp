@@ -13,7 +13,7 @@ The server protects the MCP endpoint with its own bearer token (`MCP_ACCESS_TOKE
 - AdGuard Home
 - TelltaleDNS
 
-Each service's real URL is configured only in `.env`. Every service is optional: if you don't define its `*_BASE_URL`, the MCP server starts normally and simply doesn't register that service's tools.
+Each service's real URL is configured only in `.env`. Every service is optional: if you leave its `*_BASE_URL` empty or set `<SERVICE>_ENABLED=false` (e.g. `ADGUARD_ENABLED=false`, or `PROXMOX_SSH_ENABLED=false` for SSH tools), the MCP server starts normally and does not expose that service anywhere (not in tools, `vmhq_status`, `vmhq_find_operation`, or `/openapi.json`).
 
 Each service exposes three tool types:
 
@@ -103,13 +103,22 @@ POCKETID_CLIENT_SECRET=
 # POCKETID_SCOPES=openid profile email
 
 # Service base URLs
-# Leave a URL empty to disable that service.
+# Leave a URL empty — or set <SERVICE>_ENABLED=false — to disable that service.
 MINIFLUX_BASE_URL=https://miniflux.example.com
 KARAKEEP_BASE_URL=https://karakeep.example.com
 SEARXNG_BASE_URL=https://searxng.example.com
 PROXMOX_BASE_URL=https://proxmox.example.com
 ADGUARD_BASE_URL=https://adguard.example.com
 TELLTALEDNS_BASE_URL=https://telltaledns.example.com
+
+# Optional per-service enable flags (default: true when *_BASE_URL is set).
+# Set to false/0/no/off to disable without clearing its URL or credentials.
+# MINIFLUX_ENABLED=true
+# KARAKEEP_ENABLED=true
+# SEARXNG_ENABLED=true
+# PROXMOX_ENABLED=true
+# ADGUARD_ENABLED=true
+# TELLTALEDNS_ENABLED=true
 
 # Service credentials
 MINIFLUX_TOKEN=
@@ -145,6 +154,8 @@ PROXMOX_TOKEN_SECRET=
 # WARNING: these tools are an unrestricted shell on the hypervisor. Whoever can
 # call /mcp can run anything the SSH user can run. Scope the SSH credential
 # itself (dedicated user + restricted sudoers) if you want narrower access.
+# Set PROXMOX_SSH_ENABLED=false to disable the SSH tools without clearing PROXMOX_SSH_HOST.
+# PROXMOX_SSH_ENABLED=true
 # PROXMOX_SSH_HOST=192.168.1.10
 # PROXMOX_SSH_PORT=22
 # PROXMOX_SSH_USER=root
@@ -302,7 +313,7 @@ If the `POCKETID_*` vars are not set, the interactive `/oauth/authorize` flow re
 
 ## MCP tools
 
-`vmhq_status` is always available and shows which services are enabled or disabled.
+`vmhq_status` is always available and shows the active tier and enabled services (disabled services are not exposed).
 
 For each service:
 

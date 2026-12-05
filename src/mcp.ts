@@ -19,7 +19,7 @@ import {
   runSshCommand,
   type ProxmoxSshConfig,
 } from "./sshClient.js";
-import { SERVICE_METHODS, type ServiceDefinition, type ServiceId, type ServiceMethod, type ServiceRequestInput } from "./services.js";
+import { SERVICE_METHODS, type ServiceDefinition, type ServiceMethod, type ServiceRequestInput } from "./services.js";
 
 /**
  * Which tools a session gets. "admin" is everything; "read" leaves out the
@@ -206,18 +206,21 @@ function iconMetadata(iconUrl: string): { src: string; mimeType?: string; sizes?
   };
 }
 
-function registerStatusTools(server: McpServer, services: ServiceDefinition[], enabledServiceIds: Set<ServiceId>, iconUrl: string, tier: ToolTier, ctx: RequestContext, proxmoxSsh?: ProxmoxSshConfig): void {
+function registerStatusTools(server: McpServer, services: ServiceDefinition[], iconUrl: string, tier: ToolTier, ctx: RequestContext, proxmoxSsh?: ProxmoxSshConfig): void {
   server.tool(
     "vmhq_status",
-    "Return VMHQ MCP status, enabled services and disabled services. This tool is always available even when no service APIs are configured.",
+    "Return VMHQ MCP status and enabled services. This tool is always available even when no service APIs are configured.",
     {
-      ping: z.boolean().optional().describe("If true, attempt a lightweight GET to each enabled service (and an SSH login when Proxmox SSH is configured) to verify it is reachable. Uses a 3 s timeout regardless of the service timeout setting."),
+      ping: z.boolean().optional().describe(
+        proxmoxSsh
+          ? "If true, attempt a lightweight GET to each enabled service (and an SSH login when Proxmox SSH is configured) to verify it is reachable. Uses a 3 s timeout regardless of the service timeout setting."
+          : "If true, attempt a lightweight GET to each enabled service to verify it is reachable. Uses a 3 s timeout regardless of the service timeout setting.",
+      ),
     },
     { title: "VMHQ Status" },
     async ({ ping }: { ping?: boolean }) => {
       const PING_TIMEOUT_MS = 3_000;
       const enabled = services.map((service) => service.id);
-      const disabled = (Object.keys(API_CATALOGS) as ServiceId[]).filter((serviceId) => !enabledServiceIds.has(serviceId));
 
       let pingResults: Record<string, unknown> | undefined;
 
@@ -272,10 +275,13 @@ function registerStatusTools(server: McpServer, services: ServiceDefinition[], e
         status: "ok",
         tier,
         ...(tier === "read"
-          ? { tierNote: "Read tier: only GET operations that the catalog does not mark destructive are available, and the Proxmox shell tools are not registered. Use the admin endpoint for anything that writes." }
+          ? {
+              tierNote: proxmoxSsh
+                ? "Read tier: only GET operations that the catalog does not mark destructive are available, and the Proxmox shell tools are not registered. Use the admin endpoint for anything that writes."
+                : "Read tier: only GET operations that the catalog does not mark destructive are available. Use the admin endpoint for anything that writes.",
+            }
           : {}),
         enabledServices: enabled,
-        disabledServices: disabled,
         ...(proxmoxSsh
           ? {
               proxmoxSsh: {
@@ -463,7 +469,7 @@ function registerServiceTools(server: McpServer, service: ServiceDefinition, ups
 
   server.tool(
     `${service.id}_request`,
-    `Call ${service.title} API endpoints through the configured base URL. Use relative paths only. Common API prefix: ${service.defaultPathPrefix}${tier === "read" ? " Only catalogued read-only GET routes and safe parameters are accepted, including redirects. Miniflux update_content must be absent or false." : ""}`,
+    `Call ${service.title} API endpoints through the configured base URL. Use relative paths only. Common API prefix: ${service.defaultPathPrefix}${tier === "read" ? ` Only catalogued read-only GET routes and safe parameters are accepted, including redirects.${service.id === "miniflux" ? " Miniflux update_content must be absent or false." : ""}` : ""}`,
     serviceRequestSchema,
     { title: `${service.title} Request`, ...(tier === "read" ? { readOnlyHint: true } : {}) },
     async (input: ServiceRequestInput) => {
@@ -720,9 +726,7 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
     icons: [iconMetadata(iconUrl)],
   });
 
-  const enabledServiceIds = new Set(services.map((service) => service.id));
-
-  registerStatusTools(server, services, enabledServiceIds, iconUrl, tier, ctx, proxmoxSsh);
+  registerStatusTools(server, services, iconUrl, tier, ctx, proxmoxSsh);
 
   // Cutting other people's access is an administrative act, not a read.
   if (tier === "admin" && sessions) {

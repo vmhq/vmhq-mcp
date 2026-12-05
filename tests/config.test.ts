@@ -20,6 +20,7 @@ describe("MCP_ACCESS_TOKEN strength", () => {
 });
 
 const SSH_ENV_VARS = [
+  "PROXMOX_SSH_ENABLED",
   "PROXMOX_SSH_HOST",
   "PROXMOX_SSH_PORT",
   "PROXMOX_SSH_USER",
@@ -113,6 +114,24 @@ describe("loadProxmoxSshConfig", () => {
 
     process.env.PROXMOX_SSH_HOST_FINGERPRINT = "SHA256:abc";
     expect(loadProxmoxSshConfig()?.hostFingerprint).toBe("SHA256:abc");
+  });
+
+  test("stays disabled when PROXMOX_SSH_ENABLED is false even if PROXMOX_SSH_HOST is set", () => {
+    process.env.PROXMOX_SSH_HOST = "pve.example.com";
+    for (const value of ["false", "0", "no", "off"]) {
+      process.env.PROXMOX_SSH_ENABLED = value;
+      expect(loadProxmoxSshConfig()).toBeUndefined();
+    }
+
+    process.env.PROXMOX_SSH_ENABLED = "true";
+    process.env.PROXMOX_SSH_HOST = "192.168.1.10";
+    expect(loadProxmoxSshConfig()?.host).toBe("192.168.1.10");
+  });
+
+  test("rejects an invalid PROXMOX_SSH_ENABLED value", () => {
+    process.env.PROXMOX_SSH_HOST = "192.168.1.10";
+    process.env.PROXMOX_SSH_ENABLED = "disabled";
+    expect(() => loadProxmoxSshConfig()).toThrow("PROXMOX_SSH_ENABLED must be a boolean");
   });
 });
 
