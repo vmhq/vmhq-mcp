@@ -290,7 +290,8 @@ async function parseBody(response: Response): Promise<unknown> {
     return null;
   }
 
-  if (contentType.includes("application/json")) {
+  const lowerContentType = contentType.toLowerCase();
+  if (lowerContentType.includes("application/json") || lowerContentType.includes("+json")) {
     try {
       return JSON.parse(text);
     } catch {

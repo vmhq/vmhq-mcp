@@ -175,3 +175,68 @@ describe("proxmox read-only token", () => {
     ).toThrow("PROXMOX_READ_TOKEN_ID and PROXMOX_READ_TOKEN_SECRET must be configured together.");
   });
 });
+
+describe("telltaledns instance", () => {
+  const baseEnv = {
+    TELLTALEDNS_BASE_URL: "https://192.168.1.53:8053",
+  };
+
+  test("is disabled without TELLTALEDNS_BASE_URL", () => {
+    const service = serviceFromRegistryEntry(entryFor("telltaledns"), makeReadEnv({}));
+    expect(service).toBeUndefined();
+  });
+
+  test("builds with bearer auth, /api/v1 prefix, and system/info pingPath", () => {
+    const service = serviceFromRegistryEntry(entryFor("telltaledns"), makeReadEnv(baseEnv));
+    expect(service).toMatchObject({
+      id: "telltaledns",
+      title: "TelltaleDNS",
+      baseUrl: "https://192.168.1.53:8053",
+      auth: { type: "bearer", tokenEnv: "TELLTALEDNS_TOKEN" },
+      defaultPathPrefix: "/api/v1",
+      pingPath: "/api/v1/system/info",
+      insecureTls: false,
+    });
+    expect(service?.readAuth).toBeUndefined();
+  });
+
+  test("uses TELLTALEDNS_READ_TOKEN for readAuth when configured", () => {
+    const service = serviceFromRegistryEntry(
+      entryFor("telltaledns"),
+      makeReadEnv({ ...baseEnv, TELLTALEDNS_READ_TOKEN: "tt_ro_secret" }),
+    );
+    expect(service?.readAuth).toEqual({ type: "bearer", tokenEnv: "TELLTALEDNS_READ_TOKEN" });
+  });
+
+  test("TELLTALEDNS_INSECURE_TLS=true works on private hosts and throws on public hosts", () => {
+    const privateService = serviceFromRegistryEntry(
+      entryFor("telltaledns"),
+      makeReadEnv({ ...baseEnv, TELLTALEDNS_INSECURE_TLS: "true" }),
+    );
+    expect(privateService?.insecureTls).toBe(true);
+
+    expect(() =>
+      serviceFromRegistryEntry(
+        entryFor("telltaledns"),
+        makeReadEnv({ TELLTALEDNS_BASE_URL: "https://dns.example.com", TELLTALEDNS_INSECURE_TLS: "true" }),
+      ),
+    ).toThrow("may only be enabled for private-network hosts");
+  });
+
+  test("catalog has unique operationIds, /api/v1 paths, and marks sensitive GETs destructive", () => {
+    const catalog = API_CATALOGS.telltaledns;
+    expect(catalog.service).toBe("telltaledns");
+    expect(catalog.auth).toContain("TELLTALEDNS_TOKEN");
+    expect(catalog.endpoints.length).toBeGreaterThan(50);
+
+    const ids = new Set<string>();
+    for (const endpoint of catalog.endpoints) {
+      expect(ids.has(endpoint.operationId)).toBe(false);
+      ids.add(endpoint.operationId);
+      expect(endpoint.path.startsWith("/api/v1/")).toBe(true);
+    }
+
+    expect(catalog.endpoints.find((e) => e.operationId === "backup_download")?.destructive).toBe(true);
+    expect(catalog.endpoints.find((e) => e.operationId === "support_package_map")?.destructive).toBe(true);
+  });
+});

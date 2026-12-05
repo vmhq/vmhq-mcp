@@ -11,6 +11,7 @@ The server protects the MCP endpoint with its own bearer token (`MCP_ACCESS_TOKE
 - SearXNG
 - Proxmox
 - AdGuard Home
+- TelltaleDNS
 
 Each service's real URL is configured only in `.env`. Every service is optional: if you don't define its `*_BASE_URL`, the MCP server starts normally and simply doesn't register that service's tools.
 
@@ -108,12 +109,22 @@ KARAKEEP_BASE_URL=https://karakeep.example.com
 SEARXNG_BASE_URL=https://searxng.example.com
 PROXMOX_BASE_URL=https://proxmox.example.com
 ADGUARD_BASE_URL=https://adguard.example.com
+TELLTALEDNS_BASE_URL=https://telltaledns.example.com
 
 # Service credentials
 MINIFLUX_TOKEN=
 KARAKEEP_TOKEN=
 ADGUARD_USERNAME=
 ADGUARD_PASSWORD=
+
+# TelltaleDNS API token (format: tt_<id>_<secret>)
+TELLTALEDNS_TOKEN=
+# Optional second token used by the read tier (/mcp/read) instead of the one
+# above. Give it the `read` scope so TelltaleDNS itself refuses writes.
+# TELLTALEDNS_READ_TOKEN=
+# Skip TLS verification for TelltaleDNS only (self-signed API TLS cert).
+# Only accepted when TELLTALEDNS_BASE_URL points at a private-network host.
+# TELLTALEDNS_INSECURE_TLS=true
 
 # Proxmox API token
 # Token ID format: USER@REALM!TOKENID
@@ -301,6 +312,7 @@ For each service:
 - `proxmox_api_reference`, `proxmox_operation`, `proxmox_request`
 - `proxmox_lxc_list`, `proxmox_lxc_exec`, `proxmox_node_exec`, `proxmox_job_status` — SSH shell tools (enabled by `PROXMOX_SSH_HOST`)
 - `adguard_api_reference`, `adguard_operation`, `adguard_request`
+- `telltaledns_api_reference`, `telltaledns_operation`, `telltaledns_request`
 
 Recommended agent workflow:
 
@@ -407,8 +419,9 @@ under.
 
 The read tier forwards only `Accept`, `Accept-Language`, `If-None-Match`,
 `If-Modified-Since` and `Range` from the caller's headers, and uses
-`PROXMOX_READ_TOKEN_ID` / `PROXMOX_READ_TOKEN_SECRET` for Proxmox when they are
-set, so a read-only upstream credential backs the tier as well.
+`PROXMOX_READ_TOKEN_ID` / `PROXMOX_READ_TOKEN_SECRET` for Proxmox or
+`TELLTALEDNS_READ_TOKEN` for TelltaleDNS when they are set, so a read-only
+upstream credential backs the tier as well.
 
 **These tools are a real shell on the hypervisor.** Anyone who can call `/mcp` can run anything the SSH user can run — that is the point when the agent is the node's maintainer, but it means the SSH credential, not the tool surface, is the security boundary. Recommended setup:
 
@@ -450,6 +463,7 @@ The local catalogue was built from the official documentation reviewed on 2026-0
 - SearXNG Search API: https://docs.searxng.org/dev/search_api.html
 - Proxmox VE API viewer/docs: https://pve.proxmox.com/pve-docs/api-viewer/index.html
 - AdGuard Home API (OpenAPI spec): https://github.com/AdguardTeam/AdGuardHome/tree/master/openapi
+- TelltaleDNS API (OpenAPI spec, reviewed 2026-12-05): https://github.com/paimonsoror/telltaledns/blob/main/docs/api/openapi.json
 
 ## Security changes (2026-09-27)
 

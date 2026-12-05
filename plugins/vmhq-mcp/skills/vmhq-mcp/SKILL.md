@@ -1,6 +1,6 @@
 ---
 name: vmhq-mcp
-description: Use when the user asks to work with their personal VMHQ MCP services, including Miniflux, Karakeep, SearXNG, Proxmox, and AdGuard Home.
+description: Use when the user asks to work with their personal VMHQ MCP services, including Miniflux, Karakeep, SearXNG, Proxmox, AdGuard Home, and TelltaleDNS.
 ---
 
 # VMHQ MCP
@@ -14,6 +14,7 @@ Use the `vmhq` MCP server for personal infrastructure and self-hosted service ta
 - SearXNG: private metasearch.
 - Proxmox: VM and node operations.
 - AdGuard Home: DNS filtering, query log, stats, and DHCP operations.
+- TelltaleDNS: DNS resolver, query log, explain/analytics, per-device rules, blocking, cache, local records, and cluster operations.
 
 ## Workflow
 

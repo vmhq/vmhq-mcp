@@ -285,6 +285,194 @@ export const API_CATALOGS: Record<ServiceId, ApiCatalog> = {
       { operationId: "profile", method: "GET", path: "/profile", group: "global", summary: "Get the current user's profile info." },
     ],
   },
+  telltaledns: {
+    service: "telltaledns",
+    title: "TelltaleDNS API",
+    docsUrl: "https://github.com/paimonsoror/telltaledns/blob/main/docs/api/openapi.json",
+    checkedAt: "2026-12-05",
+    auth: "Bearer token in Authorization header (tt_<id>_<secret>). Configure TELLTALEDNS_TOKEN, and optionally TELLTALEDNS_READ_TOKEN (read scope) for the /mcp/read tier.",
+    pagination: "Collection endpoints (queries, audit, drills, kubernetes workloads) use cursor and limit query parameters.",
+    notes: [
+      "TelltaleDNS API paths are rooted at /api/v1; JSON keys are camelCase with units in field names (e.g. totalMs, ttlSeconds).",
+      "Errors return RFC 9457 application/problem+json with stable code, detail, and hint fields.",
+      "Time parameters accept RFC 3339 timestamps or relative offsets such as -1h, -24h, -7d.",
+      "Analytics and query endpoints accept scope (cluster, site:<name>, node:<id|site|pod>, or node:local).",
+      "Config PUT/DELETE endpoints support dryRun=true to preview changes without applying them, and simulate/simulateUntil to test against recent traffic.",
+      "GET /api/v1/queries/stream is an unbounded Server-Sent Events (SSE) stream and is intentionally omitted; use queries or vqlog_query instead.",
+      "GET /api/v1/backup and GET /api/v1/system/support-package/{id}/map return sensitive data (password hashes / pseudonym maps) and are restricted to the admin tier.",
+    ],
+    endpoints: [
+      // System & health
+      { operationId: "system_info", method: "GET", path: "/api/v1/system/info", group: "system", summary: "Get node version, role, uptime, listeners, and active filter snapshot." },
+      { operationId: "system_health", method: "GET", path: "/api/v1/system/health", group: "system", summary: "Get resolver health status (healthy, degraded, or severe) and reasons." },
+      { operationId: "health_overview", method: "GET", path: "/api/v1/health/overview", group: "system", summary: "Get service health overview across listeners, upstreams, and clients.", query: ["range", "detail", "scope"] },
+      { operationId: "system_probes", method: "GET", path: "/api/v1/system/probes", group: "system", summary: "Get synthetic probe results for DNS listeners." },
+      { operationId: "system_update_check", method: "POST", path: "/api/v1/system/update-check", group: "system", summary: "Check for TelltaleDNS updates now." },
+      { operationId: "backup_download", method: "GET", path: "/api/v1/backup", group: "system", summary: "Download a node backup archive (.ttbk; admin only, includes password hashes).", destructive: true },
+      { operationId: "support_package_create", method: "POST", path: "/api/v1/system/support-package", group: "system", summary: "Generate a diagnostic support package (or manifest with dryRun=true).", query: ["dryRun"], body: "{ cluster?: boolean, keepMap?: boolean, level?: string, querySample?: number, reveal?: boolean }", destructive: true },
+      { operationId: "support_package_map", method: "GET", path: "/api/v1/system/support-package/{id}/map", group: "system", summary: "Get the pseudonym map for a generated support package.", destructive: true },
+
+      // Queries & explain
+      { operationId: "queries", method: "GET", path: "/api/v1/queries", group: "queries", summary: "Search the DNS query log with rich filters and cursor pagination.", query: ["name", "match", "nameNot", "client", "clientNot", "status", "statusNot", "qtype", "qtypeNot", "rcode", "rcodeNot", "upstream", "group", "minLatencyMs", "from", "to", "limit", "cursor", "scope", "trace"] },
+      { operationId: "explain", method: "GET", path: "/api/v1/explain", group: "queries", summary: "Explain how TelltaleDNS would answer or block a domain for a given client.", query: ["name", "client", "qtype", "mac", "site"] },
+      { operationId: "vqlog_query", method: "GET", path: "/api/v1/analytics/vqlog", group: "queries", summary: "Run an analytics query over the query log using vqlog syntax.", query: ["q", "dryRun"] },
+
+      // Stats & telemetry
+      { operationId: "stats_summary", method: "GET", path: "/api/v1/stats/summary", group: "stats", summary: "Get aggregate query, block, cache, and latency totals over a time range.", query: ["from", "to", "scope"] },
+      { operationId: "stats_timeseries", method: "GET", path: "/api/v1/stats/timeseries", group: "stats", summary: "Get query counts bucketed over time.", query: ["from", "to", "step", "scope"] },
+      { operationId: "stats_top", method: "GET", path: "/api/v1/stats/top", group: "stats", summary: "Get top domains, blocked domains, NXDOMAIN names, clients, or internal names.", query: ["kind", "limit", "hour", "client", "group", "scope", "from", "to"] },
+      { operationId: "stats_latency", method: "GET", path: "/api/v1/stats/latency", group: "stats", summary: "Get DNS answer latency percentiles.", query: ["by", "hour", "scope"] },
+      { operationId: "stats_latency_heatmap", method: "GET", path: "/api/v1/stats/latency/heatmap", group: "stats", summary: "Get answers per latency bucket over time.", query: ["from", "to", "step", "by", "scope"] },
+      { operationId: "stats_latency_exemplars", method: "GET", path: "/api/v1/stats/latency/exemplars", group: "stats", summary: "Get recent exemplar queries for each latency bucket.", query: ["from", "to", "path", "scope"] },
+      { operationId: "stats_flow", method: "GET", path: "/api/v1/stats/flow", group: "stats", summary: "Get Sankey flow breakdown of where queries went.", query: ["from", "to", "client", "scope"] },
+      { operationId: "stats_heatmap", method: "GET", path: "/api/v1/stats/heatmap", group: "stats", summary: "Get query volume heatmap per time slot.", query: ["from", "to", "grain", "kind", "key", "measure", "scope"] },
+      { operationId: "stats_slo", method: "GET", path: "/api/v1/stats/slo", group: "stats", summary: "Get service-level objectives and error budgets.", query: ["scope"] },
+      { operationId: "stats_slo_attribution", method: "GET", path: "/api/v1/stats/slo/attribution", group: "stats", summary: "Identify which devices and domains spent the error budget.", query: ["objective", "from", "to", "scope", "limit", "step"] },
+      { operationId: "client_affinity", method: "GET", path: "/api/v1/clients/affinity", group: "stats", summary: "See which DNS servers each device uses.", query: ["window"] },
+      { operationId: "client_rhythm", method: "GET", path: "/api/v1/clients/{id}/rhythm", group: "stats", summary: "Inspect query spacing and beaconing rhythm for a device.", query: ["bins"] },
+      { operationId: "client_timeline", method: "GET", path: "/api/v1/clients/{id}/timeline", group: "stats", summary: "Get a device's query timeline across the day.", query: ["from", "to", "bins", "lanes"] },
+      { operationId: "list_annotations", method: "GET", path: "/api/v1/annotations", group: "stats", summary: "List change markers and operator notes on time charts.", query: ["from", "to", "kinds", "scope", "limit", "before"] },
+      { operationId: "add_note", method: "POST", path: "/api/v1/annotations", group: "stats", summary: "Add an operator note marker to time charts.", body: "{ text: string, time?: string }", destructive: true },
+
+      // Analytics & anomalies
+      { operationId: "anomalies", method: "GET", path: "/api/v1/analytics/anomalies", group: "analytics", summary: "List detected device anomalies (rate spikes, heavy volume, drift, beaconing).", query: ["since", "acknowledged", "muted"] },
+      { operationId: "anomalies_acknowledge", method: "POST", path: "/api/v1/analytics/anomalies/acknowledge", group: "analytics", summary: "Acknowledge one or more device anomalies.", body: "{ ids: string[], note?: string }", destructive: true },
+      { operationId: "anomalies_unacknowledge", method: "POST", path: "/api/v1/analytics/anomalies/unacknowledge", group: "analytics", summary: "Revoke acknowledgements for device anomalies.", body: "{ ids: string[], note?: string }", destructive: true },
+      { operationId: "new_domains", method: "GET", path: "/api/v1/analytics/new-domains", group: "analytics", summary: "List domains devices contacted for the first time.", query: ["since", "client", "limit"] },
+      { operationId: "overblocking", method: "GET", path: "/api/v1/analytics/overblocking", group: "analytics", summary: "Identify likely over-blocked domains.", query: ["limit"] },
+      { operationId: "shadow_lists", method: "GET", path: "/api/v1/analytics/shadow-lists", group: "analytics", summary: "Inspect what shadow filter lists would have blocked." },
+      { operationId: "upstream_checks", method: "GET", path: "/api/v1/analytics/upstream-checks", group: "analytics", summary: "Inspect upstream answer quality and second-opinion checks." },
+
+      // Blocking control
+      { operationId: "blocking_state", method: "GET", path: "/api/v1/blocking", group: "blocking", summary: "Check whether DNS blocking is paused, per node." },
+      { operationId: "blocking_pause", method: "POST", path: "/api/v1/blocking/pause", group: "blocking", summary: "Pause DNS blocking globally, for a group, or on a node.", body: "{ group?: string, minutes?: number, node?: string }", destructive: true },
+      { operationId: "blocking_resume", method: "POST", path: "/api/v1/blocking/resume", group: "blocking", summary: "Resume DNS blocking globally, for a group, or on a node.", body: "{ group?: string, node?: string }", destructive: true },
+
+      // Cache
+      { operationId: "cache_stats", method: "GET", path: "/api/v1/cache/stats", group: "cache", summary: "Get DNS cache counters per node." },
+      { operationId: "cache_entries", method: "GET", path: "/api/v1/cache/entries", group: "cache", summary: "Inspect top DNS cache entries and composition per node.", query: ["sort", "limit", "node"] },
+      { operationId: "cache_lookup", method: "GET", path: "/api/v1/cache/lookup", group: "cache", summary: "Inspect what the cache holds for a specific domain across nodes.", query: ["name"] },
+      { operationId: "cache_flush", method: "POST", path: "/api/v1/cache/flush", group: "cache", summary: "Flush one name, a subtree, or the entire DNS cache.", body: "{ name?: string, subtree?: boolean, node?: string }", destructive: true },
+
+      // Quick rules
+      { operationId: "list_rules", method: "GET", path: "/api/v1/rules", group: "rules", summary: "List quick allow/block rules per device or group." },
+      { operationId: "put_rule", method: "PUT", path: "/api/v1/rules/{id}", group: "rules", summary: "Create or replace a quick allow/block rule.", query: ["dryRun", "simulate", "simulateUntil"], body: "{ action: 'allow'|'block', domain: string, devices?: string[], groups?: string[], expires?: string, forMinutes?: number, note?: string }", destructive: true },
+      { operationId: "delete_rule", method: "DELETE", path: "/api/v1/rules/{id}", group: "rules", summary: "Delete a quick rule created via the API.", query: ["dryRun", "simulate", "simulateUntil"], destructive: true },
+
+      // Filter lists
+      { operationId: "list_lists", method: "GET", path: "/api/v1/lists", group: "lists", summary: "List filter lists and their download status." },
+      { operationId: "put_list", method: "PUT", path: "/api/v1/lists/{name}", group: "lists", summary: "Add or update a filter list.", query: ["dryRun", "simulate", "simulateUntil"], body: "Filter list configuration object.", destructive: true },
+      { operationId: "delete_list", method: "DELETE", path: "/api/v1/lists/{name}", group: "lists", summary: "Remove a filter list.", query: ["dryRun", "simulate", "simulateUntil"], destructive: true },
+      { operationId: "check_list", method: "POST", path: "/api/v1/checks/list", group: "lists", summary: "Validate and probe a draft filter list before saving it.", body: "Draft filter list object (same shape as PUT /api/v1/lists/{name})." },
+      { operationId: "check_list_now", method: "POST", path: "/api/v1/lists/{name}/check", group: "lists", summary: "Check a configured filter list source now without modifying state." },
+      { operationId: "refresh_list_now", method: "POST", path: "/api/v1/lists/{name}/refresh", group: "lists", summary: "Refresh a configured filter list immediately.", destructive: true },
+
+      // Clients & discovery
+      { operationId: "list_clients", method: "GET", path: "/api/v1/clients", group: "clients", summary: "List configured clients (devices) and how they are recognized." },
+      { operationId: "put_client", method: "PUT", path: "/api/v1/clients/{name}", group: "clients", summary: "Create, rename, or update a client device.", query: ["dryRun", "simulate", "simulateUntil"], body: "{ match: string[], groups?: string[], kind?: string, name?: string }", destructive: true },
+      { operationId: "delete_client", method: "DELETE", path: "/api/v1/clients/{name}", group: "clients", summary: "Delete a client device created via the API.", query: ["dryRun", "simulate", "simulateUntil"], destructive: true },
+      { operationId: "client_identities", method: "GET", path: "/api/v1/clients/identities", group: "clients", summary: "List inferred device identities across the network." },
+      { operationId: "client_identity", method: "GET", path: "/api/v1/clients/{id}/identity", group: "clients", summary: "Get inferred device identity and signals for one device." },
+      { operationId: "dhcp_leases", method: "GET", path: "/api/v1/dhcp/leases", group: "clients", summary: "List devices discovered from routers and DHCP leases." },
+      { operationId: "put_router", method: "PUT", path: "/api/v1/routers/{name}", group: "clients", summary: "Add or update a router integration.", query: ["dryRun", "simulate", "simulateUntil"], body: "Router integration configuration.", destructive: true },
+      { operationId: "delete_router", method: "DELETE", path: "/api/v1/routers/{name}", group: "clients", summary: "Remove a router integration.", query: ["dryRun", "simulate", "simulateUntil"], destructive: true },
+
+      // Groups, services & schedules
+      { operationId: "list_groups", method: "GET", path: "/api/v1/groups", group: "groups", summary: "List client groups, their lists, block mode, and pause state." },
+      { operationId: "put_group", method: "PUT", path: "/api/v1/groups/{name}", group: "groups", summary: "Add or update a client group.", query: ["dryRun", "simulate", "simulateUntil"], body: "Client group configuration.", destructive: true },
+      { operationId: "delete_group", method: "DELETE", path: "/api/v1/groups/{name}", group: "groups", summary: "Remove a client group.", query: ["dryRun", "simulate", "simulateUntil"], destructive: true },
+      { operationId: "list_services", method: "GET", path: "/api/v1/services", group: "groups", summary: "List blockable services." },
+      { operationId: "put_schedule", method: "PUT", path: "/api/v1/schedules/{name}", group: "groups", summary: "Add or update a filtering schedule.", query: ["dryRun", "simulate", "simulateUntil"], body: "Schedule configuration.", destructive: true },
+      { operationId: "delete_schedule", method: "DELETE", path: "/api/v1/schedules/{name}", group: "groups", summary: "Remove a filtering schedule.", query: ["dryRun", "simulate", "simulateUntil"], destructive: true },
+
+      // DNS records, forwards, zones & upstreams
+      { operationId: "list_records", method: "GET", path: "/api/v1/records", group: "dns", summary: "List local DNS records answered directly by TelltaleDNS." },
+      { operationId: "put_records", method: "PUT", path: "/api/v1/records/{name}", group: "dns", summary: "Set local DNS records for a name.", query: ["dryRun", "simulate", "simulateUntil"], body: "{ records: RecordInput[] }", destructive: true },
+      { operationId: "delete_records", method: "DELETE", path: "/api/v1/records/{name}", group: "dns", summary: "Remove a local DNS name created via the API.", query: ["dryRun", "simulate", "simulateUntil"], destructive: true },
+      { operationId: "list_forwards", method: "GET", path: "/api/v1/forwards", group: "dns", summary: "List conditional forwarding rules." },
+      { operationId: "put_forward", method: "PUT", path: "/api/v1/forwards/{domain}", group: "dns", summary: "Add or update a conditional forward or stub zone.", query: ["dryRun", "simulate", "simulateUntil"], body: "{ servers: string[], stub?: boolean }", destructive: true },
+      { operationId: "delete_forward", method: "DELETE", path: "/api/v1/forwards/{domain}", group: "dns", summary: "Remove a conditional forwarding rule.", query: ["dryRun", "simulate", "simulateUntil"], destructive: true },
+      { operationId: "list_zones", method: "GET", path: "/api/v1/zones", group: "dns", summary: "List authoritative DNS zones." },
+      { operationId: "list_upstreams", method: "GET", path: "/api/v1/upstreams", group: "dns", summary: "List upstream DNS servers with health and latency." },
+      { operationId: "put_upstream", method: "PUT", path: "/api/v1/upstreams/{name}", group: "dns", summary: "Add or update an upstream DNS resolver.", query: ["dryRun", "simulate", "simulateUntil"], body: "Upstream resolver configuration.", destructive: true },
+      { operationId: "delete_upstream", method: "DELETE", path: "/api/v1/upstreams/{name}", group: "dns", summary: "Remove an upstream DNS resolver.", query: ["dryRun", "simulate", "simulateUntil"], destructive: true },
+      { operationId: "check_upstream", method: "POST", path: "/api/v1/checks/upstream", group: "dns", summary: "Probe a draft upstream resolver before saving it.", body: "Draft upstream object (same shape as PUT /api/v1/upstreams/{name})." },
+      { operationId: "put_upstream_group", method: "PUT", path: "/api/v1/upstream-groups/{name}", group: "dns", summary: "Add or update an upstream group.", query: ["dryRun", "simulate", "simulateUntil"], body: "Upstream group configuration.", destructive: true },
+      { operationId: "delete_upstream_group", method: "DELETE", path: "/api/v1/upstream-groups/{name}", group: "dns", summary: "Remove an upstream group.", query: ["dryRun", "simulate", "simulateUntil"], destructive: true },
+
+      // Configuration & simulation
+      { operationId: "config_entries", method: "GET", path: "/api/v1/config/entries", group: "config", summary: "List configured upstreams, upstream groups, lists, and groups with their sources.", query: ["kind"] },
+      { operationId: "simulate", method: "POST", path: "/api/v1/simulate", group: "config", summary: "Simulate what a candidate configuration would have done on recent traffic.", body: "{ config: object, window?: string, until?: string }" },
+      { operationId: "put_simulate_settings", method: "PUT", path: "/api/v1/simulate-settings/default", group: "config", summary: "Update simulation settings.", query: ["dryRun", "simulate", "simulateUntil"], body: "Simulation settings object.", destructive: true },
+      { operationId: "delete_simulate_settings", method: "DELETE", path: "/api/v1/simulate-settings/default", group: "config", summary: "Reset simulation settings to the config file defaults.", query: ["dryRun", "simulate", "simulateUntil"], destructive: true },
+      { operationId: "put_exclusions", method: "PUT", path: "/api/v1/exclusions/default", group: "config", summary: "Configure names and devices excluded from query logs and analytics.", query: ["dryRun", "simulate", "simulateUntil"], body: "Exclusions configuration.", destructive: true },
+      { operationId: "delete_exclusions", method: "DELETE", path: "/api/v1/exclusions/default", group: "config", summary: "Reset exclusions to the config file defaults.", query: ["dryRun", "simulate", "simulateUntil"], destructive: true },
+      { operationId: "put_ratelimit", method: "PUT", path: "/api/v1/ratelimit/default", group: "config", summary: "Configure per-client DNS rate limiting.", query: ["dryRun", "simulate", "simulateUntil"], body: "Rate limit configuration.", destructive: true },
+      { operationId: "delete_ratelimit", method: "DELETE", path: "/api/v1/ratelimit/default", group: "config", summary: "Reset rate limit settings to the config file defaults.", query: ["dryRun", "simulate", "simulateUntil"], destructive: true },
+      { operationId: "put_anomaly_mute", method: "PUT", path: "/api/v1/anomaly-mutes/{name}", group: "config", summary: "Mute specific anomaly types for devices or groups.", query: ["dryRun", "simulate", "simulateUntil"], body: "Anomaly mute configuration.", destructive: true },
+      { operationId: "delete_anomaly_mute", method: "DELETE", path: "/api/v1/anomaly-mutes/{name}", group: "config", summary: "Remove an anomaly mute.", query: ["dryRun", "simulate", "simulateUntil"], destructive: true },
+
+      // Alerts
+      { operationId: "alerts_status", method: "GET", path: "/api/v1/alerts", group: "alerts", summary: "List active alerts and last delivery status per destination." },
+      { operationId: "put_alert_destination", method: "PUT", path: "/api/v1/alerts/destinations/{name}", group: "alerts", summary: "Add or update an alert destination.", query: ["dryRun", "simulate", "simulateUntil"], body: "Alert destination configuration.", destructive: true },
+      { operationId: "delete_alert_destination", method: "DELETE", path: "/api/v1/alerts/destinations/{name}", group: "alerts", summary: "Remove an alert destination.", query: ["dryRun", "simulate", "simulateUntil"], destructive: true },
+      { operationId: "test_alert_destination", method: "POST", path: "/api/v1/alerts/destinations/{name}/test", group: "alerts", summary: "Send a test alert to one destination.", destructive: true },
+      { operationId: "put_alert_rule", method: "PUT", path: "/api/v1/alerts/rules/{name}", group: "alerts", summary: "Add or update an alert rule.", query: ["dryRun", "simulate", "simulateUntil"], body: "Alert rule configuration.", destructive: true },
+      { operationId: "delete_alert_rule", method: "DELETE", path: "/api/v1/alerts/rules/{name}", group: "alerts", summary: "Remove an alert rule.", query: ["dryRun", "simulate", "simulateUntil"], destructive: true },
+
+      // Cluster, rollouts, maintenance & drills
+      { operationId: "cluster_status", method: "GET", path: "/api/v1/cluster", group: "cluster", summary: "Get cluster health, members, and sync status." },
+      { operationId: "cluster_compare", method: "GET", path: "/api/v1/cluster/compare", group: "cluster", summary: "Compare metrics across cluster nodes side by side.", query: ["from", "to", "step"] },
+      { operationId: "cluster_versions", method: "GET", path: "/api/v1/cluster/versions", group: "cluster", summary: "List retained cluster configuration versions available for pinning." },
+      { operationId: "pin_version", method: "POST", path: "/api/v1/cluster/versions/{version}/pin", group: "cluster", summary: "Pin the cluster to a retained configuration version (rollback).", query: ["dryRun", "simulate", "simulateUntil"], body: "{ reason: string }", destructive: true },
+      { operationId: "unpin_cluster", method: "DELETE", path: "/api/v1/cluster/pin", group: "cluster", summary: "Unpin the cluster so current configuration resumes publishing.", query: ["dryRun", "simulate", "simulateUntil"], destructive: true },
+      { operationId: "rollout_status", method: "GET", path: "/api/v1/cluster/rollout", group: "cluster", summary: "Get staged rollout status, canary guard readings, and pin state." },
+      { operationId: "rollout_promote", method: "POST", path: "/api/v1/cluster/rollout/promote", group: "cluster", summary: "Promote the currently baking staged rollout to all nodes.", destructive: true },
+      { operationId: "rollout_abort", method: "POST", path: "/api/v1/cluster/rollout/abort", group: "cluster", summary: "Abort the currently baking staged rollout.", destructive: true },
+      { operationId: "put_rollout_settings", method: "PUT", path: "/api/v1/cluster/rollout-settings/default", group: "cluster", summary: "Update staged rollout settings.", query: ["dryRun", "simulate", "simulateUntil"], body: "Staged rollout settings.", destructive: true },
+      { operationId: "delete_rollout_settings", method: "DELETE", path: "/api/v1/cluster/rollout-settings/default", group: "cluster", summary: "Reset staged rollout settings to config file defaults.", query: ["dryRun", "simulate", "simulateUntil"], destructive: true },
+      { operationId: "cluster_promote", method: "POST", path: "/api/v1/cluster/promote", group: "cluster", summary: "Promote this node to cluster primary.", query: ["dryRun"], body: "{ emergency?: boolean, password?: string, totp?: string }", destructive: true },
+      { operationId: "remove_node", method: "DELETE", path: "/api/v1/cluster/nodes/{id}", group: "cluster", summary: "Remove a node from the cluster.", query: ["dryRun", "force"], destructive: true },
+      { operationId: "maintenance_start", method: "POST", path: "/api/v1/nodes/{id}/maintenance", group: "cluster", summary: "Put a node into maintenance mode.", body: "{ forSecs: number, reason: string, handover?: boolean }", destructive: true },
+      { operationId: "maintenance_end", method: "DELETE", path: "/api/v1/nodes/{id}/maintenance", group: "cluster", summary: "End maintenance mode on a node.", destructive: true },
+      { operationId: "drills_list", method: "GET", path: "/api/v1/drills", group: "cluster", summary: "List failover drills.", query: ["limit", "cursor"] },
+      { operationId: "drill_report", method: "GET", path: "/api/v1/drills/{id}", group: "cluster", summary: "Get a failover drill report." },
+      { operationId: "drill_active", method: "GET", path: "/api/v1/nodes/{id}/drill", group: "cluster", summary: "Get the failover drill currently running on a node." },
+      { operationId: "drill_start", method: "POST", path: "/api/v1/nodes/{id}/drill", group: "cluster", summary: "Start a failover drill on a node.", query: ["dryRun"], body: "{ forSecs: number, reason: string, mode?: string, handover?: boolean, targets?: string[] }", destructive: true },
+      { operationId: "drill_end", method: "DELETE", path: "/api/v1/nodes/{id}/drill", group: "cluster", summary: "End a node's active failover drill early.", destructive: true },
+      { operationId: "node_update_status", method: "GET", path: "/api/v1/nodes/{id}/update", group: "cluster", summary: "Get a node's version and update state." },
+      { operationId: "node_update_request", method: "POST", path: "/api/v1/nodes/{id}/update", group: "cluster", summary: "Install a TelltaleDNS version on a node.", query: ["dryRun"], body: "{ to: string }", destructive: true },
+
+      // Kubernetes
+      { operationId: "kubernetes_status", method: "GET", path: "/api/v1/kubernetes/status", group: "kubernetes", summary: "Check Kubernetes workload discovery status." },
+      { operationId: "kubernetes_workloads", method: "GET", path: "/api/v1/kubernetes/workloads", group: "kubernetes", summary: "List Kubernetes workloads mapped by TelltaleDNS.", query: ["namespace", "group", "limit", "cursor", "scope"] },
+      { operationId: "put_kubernetes_map", method: "PUT", path: "/api/v1/kubernetes/map/{key}", group: "kubernetes", summary: "Map Kubernetes workloads to a client group.", query: ["dryRun", "simulate", "simulateUntil"], body: "Kubernetes workload group mapping.", destructive: true },
+      { operationId: "delete_kubernetes_map", method: "DELETE", path: "/api/v1/kubernetes/map/{key}", group: "kubernetes", summary: "Remove a Kubernetes workload group mapping.", query: ["dryRun", "simulate", "simulateUntil"], destructive: true },
+
+      // Agent plans
+      { operationId: "plans_list", method: "GET", path: "/api/v1/plans", group: "plans", summary: "List pending and historical agent change plans." },
+      { operationId: "plan_approve", method: "POST", path: "/api/v1/plans/{id}/approve", group: "plans", summary: "Approve a pending agent change plan.", destructive: true },
+      { operationId: "plan_reject", method: "POST", path: "/api/v1/plans/{id}/reject", group: "plans", summary: "Reject a pending agent change plan.", destructive: true },
+
+      // Auth, tokens, users & audit
+      { operationId: "auth_me", method: "GET", path: "/api/v1/auth/me", group: "auth", summary: "Return the authenticated user, role, and token scope." },
+      { operationId: "auth_status", method: "GET", path: "/api/v1/auth/status", group: "auth", summary: "Get sign-in and first-run setup state." },
+      { operationId: "audit_log", method: "GET", path: "/api/v1/audit", group: "auth", summary: "List audit log entries (admin).", query: ["limit", "cursor", "action", "actor"] },
+      { operationId: "audit_verify", method: "GET", path: "/api/v1/audit/verify", group: "auth", summary: "Verify audit log cryptographic integrity (admin)." },
+      { operationId: "list_tokens", method: "GET", path: "/api/v1/tokens", group: "auth", summary: "List API tokens for the current user." },
+      { operationId: "create_token", method: "POST", path: "/api/v1/tokens", group: "auth", summary: "Create an API or agent token.", body: "{ name: string, scope?: 'read'|'write'|'admin', kind?: string, scopes?: string[], group?: string, expiresInDays?: number, ratePerMinute?: number }", destructive: true },
+      { operationId: "delete_token", method: "DELETE", path: "/api/v1/tokens/{id}", group: "auth", summary: "Revoke one of the current user's API tokens.", destructive: true },
+      { operationId: "list_users", method: "GET", path: "/api/v1/users", group: "auth", summary: "List users (admin)." },
+      { operationId: "create_user", method: "POST", path: "/api/v1/users", group: "auth", summary: "Create a user (admin).", body: "{ username: string, password: string, role: 'viewer'|'operator'|'admin', allowBasicApi?: boolean }", destructive: true },
+      { operationId: "update_user", method: "PATCH", path: "/api/v1/users/{id}", group: "auth", summary: "Update a user's role, password, or status (admin).", body: "{ role?: string, password?: string, disabled?: boolean, allowBasicApi?: boolean, resetTotp?: boolean }", destructive: true },
+      { operationId: "delete_user", method: "DELETE", path: "/api/v1/users/{id}", group: "auth", summary: "Delete a user (admin).", destructive: true },
+      { operationId: "user_tokens", method: "GET", path: "/api/v1/users/{id}/tokens", group: "auth", summary: "List a user's API tokens (admin)." },
+      { operationId: "revoke_user_token", method: "DELETE", path: "/api/v1/users/{id}/tokens/{tokenId}", group: "auth", summary: "Revoke a user's API token (admin).", destructive: true },
+      { operationId: "list_displays", method: "GET", path: "/api/v1/displays", group: "auth", summary: "List wall display tokens (admin)." },
+      { operationId: "create_display", method: "POST", path: "/api/v1/displays", group: "auth", summary: "Create a wall display token (admin).", body: "{ name: string, expiresInDays?: number, networks?: string[] }", destructive: true },
+      { operationId: "revoke_display", method: "DELETE", path: "/api/v1/displays/{id}", group: "auth", summary: "Revoke a wall display token (admin).", destructive: true },
+    ],
+  },
 };
 
 export function catalogFor(serviceId: ServiceId): ApiCatalog {

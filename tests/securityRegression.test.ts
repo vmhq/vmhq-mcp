@@ -91,3 +91,59 @@ test("read-tier tools send the read-only credential and drop non-read headers", 
     ]);
   } finally { globalThis.fetch = original; }
 });
+
+test("telltaledns read tier enforces read-only endpoints and uses TELLTALEDNS_READ_TOKEN", async () => {
+  const originalFetch = globalThis.fetch;
+  const origToken = process.env.TELLTALEDNS_TOKEN;
+  const origReadToken = process.env.TELLTALEDNS_READ_TOKEN;
+  process.env.TELLTALEDNS_TOKEN = "tt_admin_secret";
+  process.env.TELLTALEDNS_READ_TOKEN = "tt_read_secret";
+
+  const seen: Array<{ url: string; auth: string | null }> = [];
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    seen.push({ url: String(url), auth: headers.get("authorization") });
+    return Response.json({ ok: true });
+  }) as unknown as typeof fetch;
+
+  const telltale: ServiceDefinition = {
+    id: "telltaledns",
+    title: "TelltaleDNS",
+    baseUrl: "https://dns.example",
+    defaultPathPrefix: "/api/v1",
+    auth: { type: "bearer", tokenEnv: "TELLTALEDNS_TOKEN" },
+    readAuth: { type: "bearer", tokenEnv: "TELLTALEDNS_READ_TOKEN" },
+  };
+
+  try {
+    const server = createMcpServer({ services: [telltale], iconUrl: "https://example.com/icon.svg", tier: "read" });
+    const client = new Client({ name: "security-test", version: "1" });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(st), client.connect(ct)]);
+    try {
+      const okRes = await client.callTool({ name: "telltaledns_operation", arguments: { operationId: "system_info" } });
+      expect(okRes.isError).not.toBe(true);
+
+      for (const blocked of [
+        { name: "telltaledns_operation", arguments: { operationId: "backup_download" } },
+        { name: "telltaledns_operation", arguments: { operationId: "blocking_pause", body: { minutes: 5 } } },
+        { name: "telltaledns_request", arguments: { method: "GET", path: "/api/v1/backup" } },
+        { name: "telltaledns_request", arguments: { method: "GET", path: "/api/v1/queries/stream" } },
+      ]) {
+        const res = JSON.stringify(await client.callTool(blocked));
+        expect(res).toContain("not_available_on_read_tier");
+      }
+
+      expect(seen).toEqual([{ url: "https://dns.example/api/v1/system/info", auth: "Bearer tt_read_secret" }]);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (origToken === undefined) delete process.env.TELLTALEDNS_TOKEN;
+    else process.env.TELLTALEDNS_TOKEN = origToken;
+    if (origReadToken === undefined) delete process.env.TELLTALEDNS_READ_TOKEN;
+    else process.env.TELLTALEDNS_READ_TOKEN = origReadToken;
+  }
+});

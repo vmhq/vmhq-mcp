@@ -589,4 +589,45 @@ describe("forwarded request headers", () => {
     await callService(service, { method: "GET", path: "/me" }, { timeoutMs: 1_000 });
     expect(upstream.seen().authorization).toBe("PVEAPIToken=admin");
   });
+
+  test("parses RFC 9457 application/problem+json error bodies as structured JSON", async () => {
+    const server = Bun.serve({
+      port: 0,
+      fetch() {
+        return new Response(
+          JSON.stringify({
+            type: "about:blank",
+            title: "Invalid parameter",
+            status: 400,
+            code: "invalid_parameter",
+            detail: "unknown scope",
+            hint: "Use scope=cluster",
+          }),
+          { status: 400, headers: { "content-type": "application/problem+json; charset=utf-8" } },
+        );
+      },
+    });
+    servers.push(server);
+
+    const service: ServiceDefinition = {
+      id: "telltaledns",
+      title: "TelltaleDNS",
+      baseUrl: `http://127.0.0.1:${server.port}`,
+      auth: { type: "none" },
+      defaultPathPrefix: "/api/v1",
+    };
+
+    const result = await callService(service, { method: "GET", path: "/api/v1/queries" }, { timeoutMs: 1_000 });
+    expect(result).toMatchObject({
+      error: { type: "upstream_error", service: "telltaledns" },
+      response: {
+        status: 400,
+        body: {
+          code: "invalid_parameter",
+          detail: "unknown scope",
+          hint: "Use scope=cluster",
+        },
+      },
+    });
+  });
 });

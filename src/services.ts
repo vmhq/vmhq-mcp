@@ -3,7 +3,8 @@ export type ServiceId =
   | "karakeep"
   | "searxng"
   | "proxmox"
-  | "adguard";
+  | "adguard"
+  | "telltaledns";
 
 export type ServiceAuth =
   | { type: "none" }

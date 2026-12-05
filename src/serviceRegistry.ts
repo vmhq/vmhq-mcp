@@ -149,6 +149,14 @@ function adguardAuth(readEnv: (name: string, fallback?: string) => string): Serv
   };
 }
 
+/**
+ * Optional read-only TelltaleDNS API token (`scope: "read"`, acting as viewer)
+ * for the read tier, so TelltaleDNS itself refuses writes from `/mcp/read`.
+ */
+function telltalednsReadAuth(readEnv: (name: string, fallback?: string) => string): ServiceAuth | undefined {
+  return readEnv("TELLTALEDNS_READ_TOKEN") ? bearerAuth("TELLTALEDNS_READ_TOKEN") : undefined;
+}
+
 export const SERVICE_REGISTRY: ServiceRegistryEntry[] = [
   {
     id: "miniflux",
@@ -192,6 +200,16 @@ export const SERVICE_REGISTRY: ServiceRegistryEntry[] = [
     auth: adguardAuth,
     defaultPathPrefix: "/control",
     pingPath: "/control/status",
+  },
+  {
+    id: "telltaledns",
+    title: "TelltaleDNS",
+    baseUrlEnv: "TELLTALEDNS_BASE_URL",
+    auth: bearerAuth("TELLTALEDNS_TOKEN"),
+    readAuth: telltalednsReadAuth,
+    defaultPathPrefix: "/api/v1",
+    pingPath: "/api/v1/system/info",
+    insecureTlsEnv: "TELLTALEDNS_INSECURE_TLS",
   },
 ];
 
