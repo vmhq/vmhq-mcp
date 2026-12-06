@@ -129,7 +129,9 @@ export const consumedRefreshTokens = new Map<string, { familyId: string; expires
 
 // ─── Persistence ──────────────────────────────────────────────────────────────
 
-const STATE_PATH = process.env.MCP_OAUTH_STATE_PATH ?? "./data/oauth-state.json";
+function statePath(): string {
+  return process.env.MCP_OAUTH_STATE_PATH ?? "./data/oauth-state.json";
+}
 export const CODE_TTL_MS = 5 * 60 * 1000;          // 5 min
 export const PENDING_TTL_MS = 10 * 60 * 1000;      // 10 min (PocketID round-trip)
 /** Access token lifetime, configurable via MCP_OAUTH_TOKEN_TTL_S (seconds). */
@@ -183,7 +185,7 @@ export function constantTimeEqual(a: string, b: string): boolean {
 
 function loadState(): void {
   try {
-    const raw = readFileSync(STATE_PATH, "utf-8");
+    const raw = readFileSync(statePath(), "utf-8");
     const saved = JSON.parse(raw) as {
       clients?: Array<[string, RegisteredClient]>;
       authorizationCodes?: Array<[string, AuthorizationCode]>;
@@ -251,7 +253,7 @@ export function saveState(): void {
       refreshTokens: [...refreshTokens.entries()],
       consumedRefreshTokens: [...consumedRefreshTokens.entries()],
     };
-    writeJsonAtomic(STATE_PATH, payload);
+    writeJsonAtomic(statePath(), payload);
   } catch (err) {
     log("error", "oauth_state_persist_failed", { error: err instanceof Error ? err.message : String(err) });
   }
