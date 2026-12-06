@@ -11,6 +11,7 @@
  */
 import { randomBytes } from "node:crypto";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
+import { readCsvEnv } from "../env.js";
 import { log } from "../logger.js";
 import { ADMIN_MCP_PATH, READ_MCP_PATH } from "../mcpEndpoints.js";
 import { isAdminClient } from "./adminClients.js";
@@ -81,10 +82,7 @@ export const OAUTH_CORS_HEADERS = {
  * listed address. The subject cannot be edited and is the better key.
  */
 function allowedSubjects(): string[] {
-  return (process.env.MCP_ALLOWED_SUBJECTS ?? "")
-    .split(",")
-    .map((entry) => entry.trim().toLowerCase())
-    .filter(Boolean);
+  return readCsvEnv("MCP_ALLOWED_SUBJECTS", { lowercase: true });
 }
 
 export function isAllowedSubject(identity: Identity, allowed = allowedSubjects()): boolean {
@@ -172,7 +170,7 @@ export function authorizationServerMetadata(config: OAuthConfig, req: Request): 
       registration_endpoint: `${root}/oauth/register`,
       revocation_endpoint: `${root}/oauth/revoke`,
       response_types_supported: ["code"],
-    grant_types_supported: ["authorization_code", "refresh_token"],
+      grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none"],
       scopes_supported: ["mcp"],
@@ -240,7 +238,7 @@ export async function registerClient(req: Request): Promise<Response> {
       client_id_issued_at: clientIdIssuedAt,
       redirect_uris: redirectUris,
       token_endpoint_auth_method: "none",
-      grant_types: ["authorization_code"],
+      grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       scope: "mcp",
       ...(client.clientName ? { client_name: client.clientName } : {}),
@@ -447,17 +445,17 @@ export async function oauthCallback(req: Request, config: OAuthConfig): Promise<
     return renderAuthorizeError("The identity provider denied the sign-in request.");
   }
 
-  // Single-use: consume the pending transaction immediately
   const pending = pendingAuth.get(txn);
-  if (!pending?.approved || !browserMatches(req, txn, pending.browserHash)) {
-    return renderAuthorizeError("Consent is missing, expired or belongs to a different browser.");
-  }
-  if (pending) pendingAuth.delete(txn);
-
   if (!pending || pending.expiresAt < Date.now()) {
+    if (pending) pendingAuth.delete(txn);
     log("error", "oauth_callback_unknown_transaction", {});
     return renderAuthorizeError("Your sign-in session expired or is invalid. Please try connecting again.");
   }
+  if (!pending.approved || !browserMatches(req, txn, pending.browserHash)) {
+    return renderAuthorizeError("Consent is missing, expired or belongs to a different browser.");
+  }
+  // Single-use: consume the pending transaction immediately
+  pendingAuth.delete(txn);
   if (!code) {
     return renderAuthorizeError("Missing authorization code from the identity provider.");
   }
@@ -512,7 +510,7 @@ export async function oauthCallback(req: Request, config: OAuthConfig): Promise<
   log("info", "oauth_authorization_code_issued", {
     clientId: pending.clientId,
     actor: actorFor(identity),
-    redirectHost: new URL(redirectUrl).host,
+    redirectHost: redirectTargetLabel(redirectUrl),
   });
   return renderAuthorizeSuccess(redirectUrl);
 }
@@ -857,11 +855,9 @@ export function verifyAccessToken(
     scopes: stored.scopes,
     expiresAt: Math.floor(stored.expiresAt / 1000),
     ...(resourceUrl ? { resource: resourceUrl } : {}),
-    // Identity is absent on tokens issued before it was recorded; actorFor()
-    // renders those as "legacy" rather than dropping them.
     extra: {
       actor: actorFor(stored.identity),
-      ...(stored.identity ? { identity: stored.identity } : {}),
+      identity: stored.identity,
       ...(stored.familyId ? { familyId: stored.familyId } : {}),
     },
   };
@@ -901,9 +897,10 @@ export function listSessions(now = Date.now()): SessionSummary[] {
   const sessions: SessionSummary[] = [];
   for (const token of accessTokens.values()) {
     if (token.expiresAt <= now) continue;
+    const clientName = clients.get(token.clientId)?.clientName;
     sessions.push({
       clientId: token.clientId,
-      ...(clients.get(token.clientId)?.clientName ? { clientName: clients.get(token.clientId)!.clientName } : {}),
+      ...(clientName ? { clientName } : {}),
       actor: actorFor(token.identity),
       ...(token.identity?.subject ? { subject: token.identity.subject } : {}),
       scopes: token.scopes,

@@ -1,3 +1,5 @@
+import { readCsvEnv } from "../env.js";
+
 /**
  * Redirect URI validation and matching.
  *
@@ -97,10 +99,7 @@ export function isRegistrableRedirectUri(uri: string): boolean {
  * behaviour); loadConfig() warns about that at startup.
  */
 export function allowedRedirectHosts(): string[] {
-  return (process.env.MCP_ALLOWED_REDIRECT_HOSTS ?? "")
-    .split(",")
-    .map((host) => host.trim().toLowerCase())
-    .filter(Boolean);
+  return readCsvEnv("MCP_ALLOWED_REDIRECT_HOSTS", { lowercase: true });
 }
 
 /** True when a host matches an allowlist entry exactly or as a subdomain of it. */

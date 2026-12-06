@@ -97,6 +97,15 @@ describe("loadProxmoxSshConfig", () => {
     });
   });
 
+  test("allows PROXMOX_SSH_JOB_RETENTION_DAYS=0 to disable pruning and rejects negative values", () => {
+    process.env.PROXMOX_SSH_HOST = "192.168.1.10";
+    process.env.PROXMOX_SSH_JOB_RETENTION_DAYS = "0";
+    expect(loadProxmoxSshConfig()?.jobRetentionDays).toBe(0);
+
+    process.env.PROXMOX_SSH_JOB_RETENTION_DAYS = "-1";
+    expect(() => loadProxmoxSshConfig()).toThrow("PROXMOX_SSH_JOB_RETENTION_DAYS");
+  });
+
   test("rejects a malformed container allowlist", () => {
     process.env.PROXMOX_SSH_HOST = "pve.local";
     process.env.PROXMOX_SSH_ALLOWED_VMIDS = "101,not-a-vmid";
@@ -189,8 +198,8 @@ describe("MCP_PUBLIC_URL with PocketID", () => {
     process.env.POCKETID_CLIENT_ID = "mcp";
     process.env.POCKETID_CLIENT_SECRET = "secret";
     expect(() => loadConfig()).toThrow("MCP_PUBLIC_URL is required");
-    process.env.MCP_PUBLIC_URL = "https://mcp.example.com";
-    expect(() => loadConfig()).not.toThrow();
+    process.env.MCP_PUBLIC_URL = "https://mcp.example.com///";
+    expect(loadConfig().publicUrl).toBe("https://mcp.example.com");
   });
 });
 

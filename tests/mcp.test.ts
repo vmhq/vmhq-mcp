@@ -233,11 +233,15 @@ describe("tool tiers", () => {
       const client = await connectWith("read");
       try {
         const reference = JSON.parse((await callTool(client, "miniflux_api_reference", {})).text) as {
-          endpoints: Array<{ operationId: string; method: string; destructive?: boolean }>;
+          groups: string[];
+          endpoints: Array<{ operationId: string; method: string; group: string; destructive?: boolean }>;
         };
         expect(reference.endpoints.length).toBeGreaterThan(0);
         expect(reference.endpoints.every((e) => e.method === "GET" && !e.destructive)).toBe(true);
         expect(reference.endpoints.map((e) => e.operationId)).toContain("get_me");
+        // Groups that only contain mutating operations (e.g. maintenance/flush_history) are omitted on the read tier.
+        expect(reference.groups).not.toContain("maintenance");
+        expect(reference.groups).toEqual(Array.from(new Set(reference.endpoints.map((e) => e.group))).sort());
 
         const found = JSON.parse((await callTool(client, "vmhq_find_operation", { query: "user" })).text) as {
           results: Array<{ operationId: string; method: string }>;

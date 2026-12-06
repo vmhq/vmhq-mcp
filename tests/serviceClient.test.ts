@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { buildUrl, callService, filterFields, interpolatePath, isMultipartBody, parseFields } from "../src/serviceClient.js";
+import { buildUrl, callService, filterFields, interpolatePath, isMultipartBody, isServiceCallResponse, parseFields } from "../src/serviceClient.js";
 import type { ServiceDefinition } from "../src/services.js";
 
 process.env.MCP_LOG_LEVEL = "silent";
@@ -264,12 +264,14 @@ describe("callService", () => {
     servers.push(server);
 
     const service: ServiceDefinition = { ...baseService, baseUrl: `http://127.0.0.1:${server.port}/api` };
-    const result = (await callService(
+    const result = await callService(
       service,
       { method: "GET", path: "/states/light.office", fields: ["entity_id", "state", "attributes.friendly_name"] },
       { timeoutMs: 1_000 },
-    )) as { response: { ok: boolean; body: unknown } };
+    );
 
+    expect(isServiceCallResponse(result)).toBe(true);
+    if (!isServiceCallResponse(result)) return;
     expect(result.response.ok).toBe(true);
     // Exact equality: unselected fields (attributes.brightness, attributes.extra) must be gone.
     expect(result.response.body).toEqual({
@@ -289,12 +291,14 @@ describe("callService", () => {
     servers.push(server);
 
     const service: ServiceDefinition = { ...baseService, baseUrl: `http://127.0.0.1:${server.port}/api` };
-    const result = (await callService(
+    const result = await callService(
       service,
       { method: "GET", path: "/states/light.office", fields: ["state", "attributes.friendly_name"] },
       { timeoutMs: 1_000 },
-    )) as { response: { ok: boolean; body: unknown } };
+    );
 
+    expect(isServiceCallResponse(result)).toBe(true);
+    if (!isServiceCallResponse(result)) return;
     expect(result.response.ok).toBe(true);
     // Exact equality: the missing nested path must not appear at all (no empty attributes object).
     expect(result.response.body).toEqual({ state: "on" });
@@ -313,12 +317,14 @@ describe("callService", () => {
     servers.push(server);
 
     const service: ServiceDefinition = { ...baseService, baseUrl: `http://127.0.0.1:${server.port}/api` };
-    const result = (await callService(
+    const result = await callService(
       service,
       { method: "GET", path: "/states", fields: ["light.office"] },
       { timeoutMs: 1_000 },
-    )) as { response: { ok: boolean; body: unknown } };
+    );
 
+    expect(isServiceCallResponse(result)).toBe(true);
+    if (!isServiceCallResponse(result)) return;
     expect(result.response.ok).toBe(true);
     expect(result.response.body).toEqual({ "light.office": { state: "on" } });
   });

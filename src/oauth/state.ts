@@ -6,8 +6,9 @@
  * the hourly prune interval) run at module load.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync } from "node:fs";
+import { writeJsonAtomic } from "../atomicFile.js";
+import { readPositiveNumberEnv } from "../env.js";
 import { log } from "../logger.js";
 import { adminClientIds } from "./adminClients.js";
 
@@ -132,25 +133,9 @@ const STATE_PATH = process.env.MCP_OAUTH_STATE_PATH ?? "./data/oauth-state.json"
 export const CODE_TTL_MS = 5 * 60 * 1000;          // 5 min
 export const PENDING_TTL_MS = 10 * 60 * 1000;      // 10 min (PocketID round-trip)
 /** Access token lifetime, configurable via MCP_OAUTH_TOKEN_TTL_S (seconds). */
-export const TOKEN_TTL_S = (() => {
-  const raw = process.env.MCP_OAUTH_TOKEN_TTL_S;
-  if (!raw) return 60 * 60 * 24; // 24 hours — refresh tokens carry the long tail
-  const value = Number(raw);
-  if (!Number.isFinite(value) || value <= 0) {
-    throw new Error("MCP_OAUTH_TOKEN_TTL_S must be a positive number of seconds.");
-  }
-  return value;
-})();
+export const TOKEN_TTL_S = readPositiveNumberEnv("MCP_OAUTH_TOKEN_TTL_S", 60 * 60 * 24, "seconds");
 /** Refresh token lifetime, configurable via MCP_OAUTH_REFRESH_TTL_S (seconds). */
-export const REFRESH_TOKEN_TTL_S = (() => {
-  const raw = process.env.MCP_OAUTH_REFRESH_TTL_S;
-  if (!raw) return 60 * 60 * 24 * 30; // 30 days
-  const value = Number(raw);
-  if (!Number.isFinite(value) || value <= 0) {
-    throw new Error("MCP_OAUTH_REFRESH_TTL_S must be a positive number of seconds.");
-  }
-  return value;
-})();
+export const REFRESH_TOKEN_TTL_S = readPositiveNumberEnv("MCP_OAUTH_REFRESH_TTL_S", 60 * 60 * 24 * 30, "seconds");
 
 /**
  * Longest a session may live from the moment the code is redeemed, whatever
@@ -159,15 +144,7 @@ export const REFRESH_TOKEN_TTL_S = (() => {
  * stolen refresh chain that is used at least once a month. Configurable via
  * MCP_OAUTH_SESSION_MAX_S; the default is 90 days.
  */
-export const SESSION_MAX_S = (() => {
-  const raw = process.env.MCP_OAUTH_SESSION_MAX_S;
-  if (!raw) return 60 * 60 * 24 * 90;
-  const value = Number(raw);
-  if (!Number.isFinite(value) || value <= 0) {
-    throw new Error("MCP_OAUTH_SESSION_MAX_S must be a positive number of seconds.");
-  }
-  return value;
-})();
+export const SESSION_MAX_S = readPositiveNumberEnv("MCP_OAUTH_SESSION_MAX_S", 60 * 60 * 24 * 90, "seconds");
 
 /**
  * Cap on registered clients. Registration is public and every registration
@@ -267,7 +244,6 @@ function loadState(): void {
 
 export function saveState(): void {
   try {
-    mkdirSync(dirname(STATE_PATH), { recursive: true });
     const payload = {
       clients: [...clients.entries()],
       authorizationCodes: [...codes.entries()],
@@ -275,10 +251,7 @@ export function saveState(): void {
       refreshTokens: [...refreshTokens.entries()],
       consumedRefreshTokens: [...consumedRefreshTokens.entries()],
     };
-    const tmp = `${STATE_PATH}.tmp`;
-    writeFileSync(tmp, JSON.stringify(payload), { encoding: "utf-8", mode: 0o600 });
-    chmodSync(tmp, 0o600); // covers the case where a loose tmp file already existed
-    renameSync(tmp, STATE_PATH);
+    writeJsonAtomic(STATE_PATH, payload);
   } catch (err) {
     log("error", "oauth_state_persist_failed", { error: err instanceof Error ? err.message : String(err) });
   }

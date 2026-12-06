@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { API_CATALOGS, catalogFor, endpointFor, type ApiEndpoint } from "./apiCatalog.js";
 import type { ToolTier } from "./mcpEndpoints.js";
-import { buildUrl, callService, interpolatePath } from "./serviceClient.js";
+import { buildUrl, callService, interpolatePath, isServiceCallResponse } from "./serviceClient.js";
 import {
   assertShellAllowed,
   assertVmidAllowed,
@@ -161,10 +161,11 @@ function readTierRefusal(what: string) {
 
 function compactCatalog(serviceId: keyof typeof API_CATALOGS, tier: ToolTier, group?: string, search?: string): unknown {
   const catalog = catalogFor(serviceId);
+  const tierEndpoints =
+    tier === "read" ? catalog.endpoints.filter(isReadOnlyEndpoint) : catalog.endpoints;
   const normalizedGroup = group?.toLowerCase();
   const normalizedSearch = search?.toLowerCase();
-  const endpoints = catalog.endpoints.filter((endpoint) => {
-    if (tier === "read" && !isReadOnlyEndpoint(endpoint)) return false;
+  const endpoints = tierEndpoints.filter((endpoint) => {
     const groupMatches = !normalizedGroup || endpoint.group.toLowerCase() === normalizedGroup;
     const searchHaystack = `${endpoint.operationId} ${endpoint.method} ${endpoint.path} ${endpoint.summary}`.toLowerCase();
     const searchMatches = !normalizedSearch || searchHaystack.includes(normalizedSearch);
@@ -179,13 +180,9 @@ function compactCatalog(serviceId: keyof typeof API_CATALOGS, tier: ToolTier, gr
     auth: catalog.auth,
     pagination: catalog.pagination,
     notes: catalog.notes,
-    groups: Array.from(new Set(catalog.endpoints.map((endpoint) => endpoint.group))).sort(),
+    groups: Array.from(new Set(tierEndpoints.map((endpoint) => endpoint.group))).sort(),
     endpoints,
   };
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 const ICON_MIME_BY_EXTENSION: Record<string, string> = {
@@ -238,19 +235,16 @@ function registerStatusTools(server: McpServer, services: ServiceDefinition[], i
               { timeoutMs: PING_TIMEOUT_MS, operationId: "ping", readOnly: tier === "read", ...ctx },
             );
             const durationMs = Math.round(performance.now() - start);
-            const res = result as Record<string, unknown>;
-            if (res.error) {
-              const err = res.error as Record<string, unknown>;
-              if (err.type === "upstream_timeout") {
-                return [service.id, { status: "timeout", durationMs }] as const;
-              }
-              // upstream_network_error = unreachable; upstream_error = HTTP non-2xx (fall through)
-              if (err.type !== "upstream_error") {
-                return [service.id, { status: "error", durationMs }] as const;
-              }
+            if (!isServiceCallResponse(result)) {
+              return [
+                service.id,
+                { status: result.error.type === "upstream_timeout" ? "timeout" : "error", durationMs },
+              ] as const;
             }
-            const resp = (res.response ?? {}) as Record<string, unknown>;
-            return [service.id, { status: resp.ok ? "ok" : "error", httpStatus: resp.status, durationMs }] as const;
+            return [
+              service.id,
+              { status: result.response.ok ? "ok" : "error", httpStatus: result.response.status, durationMs },
+            ] as const;
           }),
         );
         const results: Record<string, unknown> = Object.fromEntries(entries);
@@ -588,65 +582,64 @@ function registerProxmoxSshTools(server: McpServer, ssh: ProxmoxSshConfig, tier:
   );
 
   function registerProxmoxExecTools(): void {
-  server.tool(
-    "proxmox_lxc_exec",
-    `Run a shell command inside an LXC container on ${ssh.host}, via pct exec over SSH. The command string is interpreted by ${ssh.containerShell} inside the container, so pipes, redirects, && and heredocs all work. The container must be running. Use proxmox_lxc_list to find VMIDs. This is a real root shell inside the container: it can install packages, edit configuration and restart services. There is no TTY, so commands must be non-interactive (apt-get -y, DEBIAN_FRONTEND=noninteractive).${backgroundNote}${allowlistNote}`,
-    {
-      vmid: z.number().int().positive().describe("Container ID (VMID), for example 101."),
-      command: z.string().min(1).describe("Shell command to run inside the container, for example: systemctl restart nginx"),
-      shell: z.string().optional().describe(`Shell used inside the container. Defaults to ${ssh.containerShell}; use /bin/bash when the command needs bash syntax.`),
-      ...sshExecFields,
-    },
-    { title: "Proxmox LXC Exec", destructiveHint: true, openWorldHint: true },
-    async ({ vmid, command, shell, stdin, timeoutMs, maxLength, background }: { vmid: number; command: string; shell?: string; stdin?: string; timeoutMs?: number; maxLength?: number; background?: boolean }) => {
-      // The shell lands in the node-level `pct exec` command, so an unvalidated
-      // value would run on the hypervisor instead of inside the container.
-      const rejection = assertVmidAllowed(ssh, vmid) ?? assertShellAllowed(shell);
-      if (rejection) {
-        return errorResult({ error: { type: "invalid_request", service: "proxmox_ssh", message: rejection, retryable: false } });
-      }
+    server.tool(
+      "proxmox_lxc_exec",
+      `Run a shell command inside an LXC container on ${ssh.host}, via pct exec over SSH. The command string is interpreted by ${ssh.containerShell} inside the container, so pipes, redirects, && and heredocs all work. The container must be running. Use proxmox_lxc_list to find VMIDs. This is a real root shell inside the container: it can install packages, edit configuration and restart services. There is no TTY, so commands must be non-interactive (apt-get -y, DEBIAN_FRONTEND=noninteractive).${backgroundNote}${allowlistNote}`,
+      {
+        vmid: z.number().int().positive().describe("Container ID (VMID), for example 101."),
+        command: z.string().min(1).describe("Shell command to run inside the container, for example: systemctl restart nginx"),
+        shell: z.string().optional().describe(`Shell used inside the container. Defaults to ${ssh.containerShell}; use /bin/bash when the command needs bash syntax.`),
+        ...sshExecFields,
+      },
+      { title: "Proxmox LXC Exec", destructiveHint: true, openWorldHint: true },
+      async ({ vmid, command, shell, stdin, timeoutMs, maxLength, background }: { vmid: number; command: string; shell?: string; stdin?: string; timeoutMs?: number; maxLength?: number; background?: boolean }) => {
+        // The shell lands in the node-level `pct exec` command, so an unvalidated
+        // value would run on the hypervisor instead of inside the container.
+        const rejection = assertVmidAllowed(ssh, vmid) ?? assertShellAllowed(shell);
+        if (rejection) {
+          return errorResult({ error: { type: "invalid_request", service: "proxmox_ssh", message: rejection, retryable: false } });
+        }
 
-      if (background) {
-        return launchBackgroundJob(vmid, command, { shell, stdin, timeoutMs, maxLength });
-      }
+        if (background) {
+          return launchBackgroundJob(vmid, command, { shell, stdin, timeoutMs, maxLength });
+        }
 
-      const result = await runSshCommand(ssh, lxcCommand(ssh, vmid, command, shell), {
-        stdin,
-        timeoutMs,
-        maxOutputChars: maxLength,
-        target: `lxc:${vmid}`,
-        ...ctx,
-      });
+        const result = await runSshCommand(ssh, lxcCommand(ssh, vmid, command, shell), {
+          stdin,
+          timeoutMs,
+          maxOutputChars: maxLength,
+          target: `lxc:${vmid}`,
+          ...ctx,
+        });
 
-      return isSshFailure(result) ? errorResult(result, maxLength) : textResult(result, maxLength);
-    },
-  );
+        return isSshFailure(result) ? errorResult(result, maxLength) : textResult(result, maxLength);
+      },
+    );
 
-  server.tool(
-    "proxmox_node_exec",
-    `Run a shell command on the Proxmox node ${ssh.host} itself, over SSH. The command string is interpreted by the node shell, so pipes, redirects, && and heredocs all work. Use this to maintain the hypervisor: pct/qm lifecycle commands, pveversion, journalctl, systemctl, apt, zfs/lvm, /etc/pve configuration. There is no TTY, so commands must be non-interactive (apt-get -y, DEBIAN_FRONTEND=noninteractive). To run something inside a container, prefer proxmox_lxc_exec.${backgroundNote}`,
-    {
-      command: z.string().min(1).describe("Shell command to run on the node, for example: pveversion -v"),
-      ...sshExecFields,
-    },
-    { title: "Proxmox Node Exec", destructiveHint: true, openWorldHint: true },
-    async ({ command, stdin, timeoutMs, maxLength, background }: { command: string; stdin?: string; timeoutMs?: number; maxLength?: number; background?: boolean }) => {
-      if (background) {
-        return launchBackgroundJob(undefined, command, { stdin, timeoutMs, maxLength });
-      }
+    server.tool(
+      "proxmox_node_exec",
+      `Run a shell command on the Proxmox node ${ssh.host} itself, over SSH. The command string is interpreted by the node shell, so pipes, redirects, && and heredocs all work. Use this to maintain the hypervisor: pct/qm lifecycle commands, pveversion, journalctl, systemctl, apt, zfs/lvm, /etc/pve configuration. There is no TTY, so commands must be non-interactive (apt-get -y, DEBIAN_FRONTEND=noninteractive). To run something inside a container, prefer proxmox_lxc_exec.${backgroundNote}`,
+      {
+        command: z.string().min(1).describe("Shell command to run on the node, for example: pveversion -v"),
+        ...sshExecFields,
+      },
+      { title: "Proxmox Node Exec", destructiveHint: true, openWorldHint: true },
+      async ({ command, stdin, timeoutMs, maxLength, background }: { command: string; stdin?: string; timeoutMs?: number; maxLength?: number; background?: boolean }) => {
+        if (background) {
+          return launchBackgroundJob(undefined, command, { stdin, timeoutMs, maxLength });
+        }
 
-      const result = await runSshCommand(ssh, nodeCommand(ssh, command), {
-        stdin,
-        timeoutMs,
-        maxOutputChars: maxLength,
-        target: "node",
-        ...ctx,
-      });
+        const result = await runSshCommand(ssh, nodeCommand(ssh, command), {
+          stdin,
+          timeoutMs,
+          maxOutputChars: maxLength,
+          target: "node",
+          ...ctx,
+        });
 
-      return isSshFailure(result) ? errorResult(result, maxLength) : textResult(result, maxLength);
-    },
-  );
-
+        return isSshFailure(result) ? errorResult(result, maxLength) : textResult(result, maxLength);
+      },
+    );
   }
 
   if (tier === "admin") registerProxmoxExecTools();

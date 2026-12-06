@@ -1,4 +1,5 @@
 import type { ServiceDefinition } from "./services.js";
+import { readCsvEnv, readNonNegativeNumberEnv, readPositiveNumberEnv } from "./env.js";
 import { allowedRedirectHosts } from "./oauth/redirectUri.js";
 import { log } from "./logger.js";
 import { STATIC_TOKEN_TIERS, type StaticTokenTier } from "./mcpEndpoints.js";
@@ -17,18 +18,6 @@ function requireEnv(name: string): string {
   if (!value) {
     throw new Error(`Missing required environment variable: ${name}`);
   }
-  return value;
-}
-
-function readNumberEnv(name: string, fallback: number): number {
-  const raw = readEnv(name);
-  if (!raw) return fallback;
-
-  const value = Number(raw);
-  if (!Number.isFinite(value) || value <= 0) {
-    throw new Error(`${name} must be a positive number.`);
-  }
-
   return value;
 }
 
@@ -132,16 +121,17 @@ export function loadProxmoxSshConfig(): ProxmoxSshConfig | undefined {
 
   return {
     host,
-    port: readNumberEnv("PROXMOX_SSH_PORT", 22),
+    port: readPositiveNumberEnv("PROXMOX_SSH_PORT", 22),
     user: readEnv("PROXMOX_SSH_USER", "root"),
     hostFingerprint,
-    timeoutMs: readNumberEnv("PROXMOX_SSH_TIMEOUT_MS", 120_000),
-    maxOutputChars: readNumberEnv("PROXMOX_SSH_MAX_OUTPUT", 30_000),
+    timeoutMs: readPositiveNumberEnv("PROXMOX_SSH_TIMEOUT_MS", 120_000),
+    maxOutputChars: readPositiveNumberEnv("PROXMOX_SSH_MAX_OUTPUT", 30_000),
     allowedVmids: parseVmidList(readEnv("PROXMOX_SSH_ALLOWED_VMIDS")),
     sudo: readEnv("PROXMOX_SSH_SUDO").toLowerCase() === "true",
     containerShell,
     jobDir: readEnv("PROXMOX_SSH_JOB_DIR", "/var/log/vmhq-mcp"),
-    jobRetentionDays: readNumberEnv("PROXMOX_SSH_JOB_RETENTION_DAYS", 30),
+    // 0 disables background job file pruning; negative values are invalid.
+    jobRetentionDays: readNonNegativeNumberEnv("PROXMOX_SSH_JOB_RETENTION_DAYS", 30),
   };
 }
 
@@ -191,10 +181,7 @@ export function loadConfig(): AppConfig {
     });
   }
 
-  const allowedSubjects = readEnv("MCP_ALLOWED_SUBJECTS")
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter(Boolean);
+  const allowedSubjects = readCsvEnv("MCP_ALLOWED_SUBJECTS");
   if (allowedSubjects.length > 0) {
     log("info", "oauth_subject_allowlist_configured", { count: allowedSubjects.length });
   }
@@ -211,12 +198,9 @@ export function loadConfig(): AppConfig {
   // /mcp start rejecting requests whenever a reverse proxy forwards a different
   // Host header, which trades a working server for a layer the bearer token
   // already covers. Same reasoning as MCP_ALLOWED_REDIRECT_HOSTS.
-  const allowedHosts = readEnv("MCP_ALLOWED_HOSTS")
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter(Boolean);
+  const allowedHosts = readCsvEnv("MCP_ALLOWED_HOSTS");
 
-  const publicUrl = readEnv("MCP_PUBLIC_URL") || undefined;
+  const publicUrl = readEnv("MCP_PUBLIC_URL").replace(/\/+$/u, "") || undefined;
   const pocketId = loadPocketIdConfig();
 
   // Tokens are bound to <MCP_PUBLIC_URL>/mcp or /mcp/read, and that binding is
@@ -249,17 +233,17 @@ export function loadConfig(): AppConfig {
     });
   }
   const defaultIconUrl = publicUrl
-    ? `${publicUrl.replace(/\/$/, "")}/icon.svg`
+    ? `${publicUrl}/icon.svg`
     : "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/lovable.svg";
 
   return {
-    port: readNumberEnv("MCP_PORT", 3010),
+    port: readPositiveNumberEnv("MCP_PORT", 3010),
     publicUrl,
     iconUrl: readEnv("MCP_ICON_URL", defaultIconUrl),
     accessToken: staticTokenTier === "off" ? "" : requireAccessToken(),
     staticTokenTier,
     corsOrigin: readEnv("MCP_CORS_ORIGIN") || undefined,
-    upstreamTimeoutMs: readNumberEnv("MCP_UPSTREAM_TIMEOUT_MS", 30_000),
+    upstreamTimeoutMs: readPositiveNumberEnv("MCP_UPSTREAM_TIMEOUT_MS", 30_000),
     services,
     pocketId,
     proxmoxSsh,

@@ -20,14 +20,17 @@ export class RequestBodyTooLargeError extends Error {
 }
 
 /**
- * Read a request body as text while enforcing a hard byte cap, so a body sent
- * without a Content-Length header (chunked transfer encoding) cannot bypass the
- * size guard. Returns "" when there is no body. Throws RequestBodyTooLargeError
- * as soon as the cap is exceeded, cancelling the stream instead of buffering.
+ * Read a ReadableStream as UTF-8 text while enforcing a hard byte cap,
+ * cancelling the stream as soon as the cap is exceeded instead of buffering.
+ * Returns "" when the stream is null.
  */
-export async function readBodyTextCapped(req: Request, maxBytes = MAX_REQUEST_BODY_BYTES): Promise<string> {
-  if (!req.body) return "";
-  const reader = req.body.getReader();
+export async function readStreamTextCapped(
+  stream: ReadableStream<Uint8Array> | null,
+  maxBytes: number,
+  onOverflow: () => Error,
+): Promise<string> {
+  if (!stream) return "";
+  const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
   try {
@@ -37,7 +40,7 @@ export async function readBodyTextCapped(req: Request, maxBytes = MAX_REQUEST_BO
       total += value.byteLength;
       if (total > maxBytes) {
         await reader.cancel().catch(() => {});
-        throw new RequestBodyTooLargeError();
+        throw onOverflow();
       }
       chunks.push(value);
     }
@@ -51,4 +54,14 @@ export async function readBodyTextCapped(req: Request, maxBytes = MAX_REQUEST_BO
     offset += chunk.byteLength;
   }
   return new TextDecoder().decode(out);
+}
+
+/**
+ * Read a request body as text while enforcing a hard byte cap, so a body sent
+ * without a Content-Length header (chunked transfer encoding) cannot bypass the
+ * size guard. Returns "" when there is no body. Throws RequestBodyTooLargeError
+ * as soon as the cap is exceeded, cancelling the stream instead of buffering.
+ */
+export async function readBodyTextCapped(req: Request, maxBytes = MAX_REQUEST_BODY_BYTES): Promise<string> {
+  return readStreamTextCapped(req.body, maxBytes, () => new RequestBodyTooLargeError());
 }

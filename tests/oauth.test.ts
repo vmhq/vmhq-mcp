@@ -345,6 +345,7 @@ describe("client registration", () => {
     const body = await res.json() as Record<string, unknown>;
     expect(body.client_id).toMatch(/^vmhq_/);
     expect(body.token_endpoint_auth_method).toBe("none");
+    expect(body.grant_types).toEqual(["authorization_code", "refresh_token"]);
     expect(body.client_name).toBe("My App");
   });
 });
@@ -426,7 +427,41 @@ describe("GET /oauth/callback", () => {
       testConfig,
     );
     expect(res.status).toBe(400);
-    expect(await res.text()).toContain("expired");
+    expect(await res.text()).toContain("expired or is invalid");
+  });
+
+  test("errors and evicts an expired pending transaction before consent checks", async () => {
+    const clientId = await register("https://client.example.com/cb");
+    const page = await oauth.beginAuthorize(
+      authorizeRequest({
+        client_id: clientId,
+        redirect_uri: "https://client.example.com/cb",
+        code_challenge: s256("a".repeat(43)),
+        code_challenge_method: "S256",
+      }),
+      testConfig,
+    );
+    const html = await page.text();
+    const txn = html.match(/name="transaction" value="([^"]+)"/)![1]!;
+    const cookie = page.headers.get("set-cookie")!.split(";")[0]!;
+    await oauth.approveAuthorize(
+      new Request("https://mcp.example.com/oauth/authorize", {
+        method: "POST",
+        headers: { origin: "https://mcp.example.com", cookie },
+        body: new URLSearchParams({ transaction: txn }),
+      }),
+      testConfig,
+    );
+    const { pendingAuth } = await import("../src/oauth/state.js");
+    pendingAuth.get(txn)!.expiresAt = Date.now() - 1;
+
+    const res = await oauth.oauthCallback(
+      new Request(`https://mcp.example.com/oauth/callback?code=pocket-code&state=${txn}`, { headers: { cookie } }),
+      testConfig,
+    );
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("expired or is invalid");
+    expect(pendingAuth.has(txn)).toBe(false);
   });
 
   test("errors when PocketID returns an error param", async () => {

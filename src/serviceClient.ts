@@ -1,5 +1,6 @@
+import { readStreamTextCapped } from "./httpGuards.js";
 import { log } from "./logger.js";
-import type { ServiceAuth, ServiceDefinition, ServiceRequestInput } from "./services.js";
+import type { ServiceAuth, ServiceDefinition, ServiceId, ServiceMethod, ServiceRequestInput } from "./services.js";
 
 /**
  * Caller headers that are never forwarded: credentials (the server injects its
@@ -32,7 +33,7 @@ const READ_TIER_HEADERS = new Set(["accept", "accept-language", "if-none-match",
 const RESPONSE_HEADERS = ["content-type", "etag", "last-modified", "x-total-count"];
 const DEFAULT_UPSTREAM_TIMEOUT_MS = 30_000;
 
-type NormalizedErrorType =
+export type NormalizedErrorType =
   | "missing_upstream_credentials"
   | "invalid_request"
   | "upstream_timeout"
@@ -41,7 +42,40 @@ type NormalizedErrorType =
   | "upstream_too_many_redirects"
   | "upstream_error";
 
-function normalizedError(type: NormalizedErrorType, service: ServiceDefinition, message: string, retryable = false): unknown {
+export type NormalizedError = {
+  type: NormalizedErrorType;
+  service: ServiceId;
+  message: string;
+  retryable: boolean;
+};
+
+export type ServiceCallFailure = {
+  error: NormalizedError;
+};
+
+export type ServiceCallResponse = {
+  service: ServiceId;
+  request: {
+    method: ServiceMethod;
+    url: string;
+  };
+  response: {
+    ok: boolean;
+    status: number;
+    statusText: string;
+    headers: Record<string, string>;
+    body: unknown;
+  };
+  error?: NormalizedError;
+};
+
+export type ServiceCallResult = ServiceCallResponse | ServiceCallFailure;
+
+export function isServiceCallResponse(result: ServiceCallResult): result is ServiceCallResponse {
+  return "response" in result;
+}
+
+function normalizedError(type: NormalizedErrorType, service: ServiceDefinition, message: string, retryable = false): ServiceCallFailure {
   return {
     error: {
       type,
@@ -254,37 +288,13 @@ export function filterFields(data: unknown, parsedFields: ParsedField[]): unknow
 /** Cap on upstream response bodies (10 MiB) to bound process memory. */
 const MAX_UPSTREAM_BODY_BYTES = 10 * 1024 * 1024;
 
-async function readResponseTextCapped(response: Response, maxBytes: number): Promise<string> {
-  if (!response.body) return "";
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => {});
-        throw new Error(`Upstream response exceeded the ${maxBytes}-byte limit.`);
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(out);
-}
-
 async function parseBody(response: Response): Promise<unknown> {
   const contentType = response.headers.get("content-type") ?? "";
-  const text = await readResponseTextCapped(response, MAX_UPSTREAM_BODY_BYTES);
+  const text = await readStreamTextCapped(
+    response.body,
+    MAX_UPSTREAM_BODY_BYTES,
+    () => new Error(`Upstream response exceeded the ${MAX_UPSTREAM_BODY_BYTES}-byte limit.`),
+  );
 
   if (!text) {
     return null;
@@ -391,7 +401,7 @@ export async function callService(
   service: ServiceDefinition,
   input: ServiceRequestInput,
   options: CallServiceOptions = {},
-): Promise<unknown> {
+): Promise<ServiceCallResult> {
   const startedAt = performance.now();
   const readOnly = options.readOnly === true;
   const auth = readOnly && service.readAuth ? service.readAuth : service.auth;

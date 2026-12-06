@@ -126,7 +126,7 @@ const AUTHENTICATED_PATHS = new Set([...Object.keys(MCP_ENDPOINTS), "/openapi.js
  * admin tier, and RFC 8707 binding would have bought nothing.
  */
 function expectedResources(path: string): string[] {
-  const root = config.publicUrl?.replace(/\/$/, "");
+  const root = config.publicUrl;
   if (!root) return [];
   const admin = Object.entries(MCP_ENDPOINTS)
     .filter(([, tier]) => tier === "admin")
@@ -139,7 +139,7 @@ function expectedResources(path: string): string[] {
  * endpoint: the read one, so such a token keeps working there and nowhere else.
  */
 const UNBOUND_TOKEN_RESOURCE = config.publicUrl
-  ? `${config.publicUrl.replace(/\/$/, "")}${READ_MCP_PATH}`
+  ? `${config.publicUrl}${READ_MCP_PATH}`
   : undefined;
 
 const httpServer = Bun.serve({
@@ -179,8 +179,8 @@ const httpServer = Bun.serve({
       return secureResponse(json({
         status: "ok",
         name: "vmhq-mcp",
-        mcpUrl: config.publicUrl ? `${config.publicUrl.replace(/\/$/, "")}/mcp` : undefined,
-        mcpReadUrl: config.publicUrl ? `${config.publicUrl.replace(/\/$/, "")}/mcp/read` : undefined,
+        mcpUrl: config.publicUrl ? `${config.publicUrl}${ADMIN_MCP_PATH}` : undefined,
+        mcpReadUrl: config.publicUrl ? `${config.publicUrl}${READ_MCP_PATH}` : undefined,
         iconUrl: config.iconUrl,
       }));
     }
@@ -203,7 +203,7 @@ const httpServer = Bun.serve({
     // which is how a client discovers /mcp/read rather than assuming /mcp.
     const PRM_PREFIX = "/.well-known/oauth-protected-resource";
     if (url.pathname === PRM_PREFIX || url.pathname.startsWith(`${PRM_PREFIX}/`)) {
-      const resourcePath = url.pathname.slice(PRM_PREFIX.length) || "/mcp";
+      const resourcePath = url.pathname.slice(PRM_PREFIX.length) || ADMIN_MCP_PATH;
       if (!(resourcePath in MCP_ENDPOINTS)) {
         return secureResponse(json({ error: "not_found" }, { status: 404 }));
       }
@@ -313,7 +313,7 @@ const httpServer = Bun.serve({
 
     if (url.pathname === "/docs") {
       const openapiUrl = config.publicUrl
-        ? `${config.publicUrl.replace(/\/$/, "")}/openapi.json`
+        ? `${config.publicUrl}/openapi.json`
         : `${url.origin}/openapi.json`;
       return secureResponse(
         new Response(renderSwaggerUI(openapiUrl), {
@@ -338,10 +338,12 @@ const httpServer = Bun.serve({
   },
 });
 
-log("info", "server_started", { url: `http://0.0.0.0:${config.port}/mcp` });
+log("info", "server_started", { url: `http://0.0.0.0:${config.port}${ADMIN_MCP_PATH}` });
 if (config.publicUrl) {
-  const root = config.publicUrl.replace(/\/$/, "");
-  log("info", "server_public_url", { url: `${root}/mcp`, readUrl: `${root}/mcp/read` });
+  log("info", "server_public_url", {
+    url: `${config.publicUrl}${ADMIN_MCP_PATH}`,
+    readUrl: `${config.publicUrl}${READ_MCP_PATH}`,
+  });
 }
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

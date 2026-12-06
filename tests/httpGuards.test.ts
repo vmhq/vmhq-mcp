@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   MAX_REQUEST_BODY_BYTES,
   readBodyTextCapped,
+  readStreamTextCapped,
   requestBodyTooLarge,
   RequestBodyTooLargeError,
 } from "../src/httpGuards.js";
@@ -49,5 +50,33 @@ describe("readBodyTextCapped", () => {
     const req = new Request("https://mcp.example.com/oauth/token", { method: "POST", body: stream });
     expect(requestBodyTooLarge(req)).toBe(false);
     await expect(readBodyTextCapped(req, 32)).rejects.toBeInstanceOf(RequestBodyTooLargeError);
+  });
+});
+
+describe("readStreamTextCapped", () => {
+  test("returns empty string for a null stream", async () => {
+    expect(await readStreamTextCapped(null, 16, () => new Error("overflow"))).toBe("");
+  });
+
+  test("decodes UTF-8 text within the cap", async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("hola "));
+        controller.enqueue(new TextEncoder().encode("mundo"));
+        controller.close();
+      },
+    });
+    expect(await readStreamTextCapped(stream, 32, () => new Error("overflow"))).toBe("hola mundo");
+  });
+
+  test("throws the caller's overflow error when the byte cap is exceeded", async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(10));
+        controller.enqueue(new Uint8Array(10));
+        controller.close();
+      },
+    });
+    await expect(readStreamTextCapped(stream, 15, () => new Error("custom_overflow"))).rejects.toThrow("custom_overflow");
   });
 });

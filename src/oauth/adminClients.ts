@@ -1,3 +1,5 @@
+import { readCsvEnv } from "../env.js";
+
 /**
  * Clients allowed to obtain a token for the admin endpoint, from
  * MCP_ADMIN_CLIENT_IDS (comma separated). Unset means every registered client
@@ -7,10 +9,7 @@
  * configuration can read it without side effects.
  */
 export function adminClientIds(): string[] {
-  return (process.env.MCP_ADMIN_CLIENT_IDS ?? "")
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter(Boolean);
+  return readCsvEnv("MCP_ADMIN_CLIENT_IDS");
 }
 
 export function isAdminClient(clientId: string, pinned = adminClientIds()): boolean {

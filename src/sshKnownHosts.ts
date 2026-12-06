@@ -11,8 +11,8 @@
  *
  * An explicitly configured fingerprint always wins over what is recorded here.
  */
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync } from "node:fs";
+import { writeJsonAtomic } from "./atomicFile.js";
 import { log } from "./logger.js";
 
 type KnownHostEntry = { fingerprint: string; firstSeenAt: string };
@@ -60,12 +60,7 @@ export function rememberHostKey(host: string, port: number, fingerprint: string)
   try {
     const store = readStore();
     store[hostKeyFor(host, port)] = { fingerprint, firstSeenAt: new Date().toISOString() };
-
-    mkdirSync(dirname(path), { recursive: true });
-    const tmp = `${path}.tmp`;
-    writeFileSync(tmp, JSON.stringify(store, null, 2), { encoding: "utf-8", mode: 0o600 });
-    chmodSync(tmp, 0o600); // covers a loose tmp file left by an earlier run
-    renameSync(tmp, path);
+    writeJsonAtomic(path, store, { pretty: true });
 
     log("info", "ssh_host_key_pinned", { host, port, fingerprint, path });
   } catch (error) {
@@ -85,10 +80,7 @@ export function forgetHostKey(host: string, port: number): void {
   try {
     const store = readStore();
     delete store[hostKeyFor(host, port)];
-    const tmp = `${path}.tmp`;
-    writeFileSync(tmp, JSON.stringify(store, null, 2), { encoding: "utf-8", mode: 0o600 });
-    chmodSync(tmp, 0o600);
-    renameSync(tmp, path);
+    writeJsonAtomic(path, store, { pretty: true });
   } catch (error) {
     log("error", "ssh_host_key_forget_failed", {
       host,
