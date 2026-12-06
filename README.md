@@ -49,12 +49,12 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-Full example (`ghcr.io/vmhq/vmhq-mcp` is published for `linux/amd64` and `linux/arm64`; Docker pulls the matching one):
+Full example (`registry.vmhq.cl/vmhq/vmhq-mcp:latest` is the primary OCI image; `ghcr.io/vmhq/vmhq-mcp:latest` is also published as a multi-arch `linux/amd64` and `linux/arm64` mirror):
 
 ```yaml
 services:
   vmhq-mcp:
-    image: ghcr.io/vmhq/vmhq-mcp:latest
+    image: registry.vmhq.cl/vmhq/vmhq-mcp:latest
     env_file:
       - path: .env
         required: false

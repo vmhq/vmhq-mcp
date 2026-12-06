@@ -5,7 +5,8 @@ import { log } from "./logger.js";
 import { STATIC_TOKEN_TIERS, type StaticTokenTier } from "./mcpEndpoints.js";
 import { adminClientIds } from "./oauth/adminClients.js";
 import { isEnvEnabled, isPrivateHost, serviceFromRegistryEntry, SERVICE_REGISTRY } from "./serviceRegistry.js";
-import { isAllowedShell, type ProxmoxSshConfig } from "./sshClient.js";
+import { isAllowedShell } from "./ssh/shell.js";
+import type { ProxmoxSshConfig } from "./ssh/types.js";
 import { trustedIpHeader } from "./rateLimit.js";
 import type { PocketIdConfig } from "./oauth.js";
 

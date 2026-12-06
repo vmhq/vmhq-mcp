@@ -6,27 +6,34 @@
  *   ./oauth/state.ts       – in-memory maps + disk persistence
  *   ./oauth/redirectUri.ts – RFC 8252 redirect URI validation/matching
  *   ./oauth/pocketid.ts    – PocketID (OIDC) upstream identity provider client
- *   ./oauth/views.ts       – authorization error + success HTML
- *   ./oauth/endpoints.ts   – HTTP handlers + token verification
+ *   ./oauth/views.ts       – authorization consent, error, and success HTML
+ *   ./oauth/shared.ts      – shared types, CORS headers, URL/body/resource helpers
+ *   ./oauth/metadata.ts    – RFC 9728/8414 discovery, 401 challenge, RFC 7591 DCR
+ *   ./oauth/authorize.ts   – /oauth/authorize (GET/POST) and /oauth/callback
+ *   ./oauth/tokens.ts      – /oauth/token, /oauth/revoke, and bearer verification
+ *   ./oauth/sessions.ts    – admin session inventory and revocation
  */
-export type { OAuthConfig, SessionSummary } from "./oauth/endpoints.js";
+export type { OAuthConfig } from "./oauth/shared.js";
+export { OAUTH_CORS_HEADERS, mcpUrl } from "./oauth/shared.js";
 export {
-  OAUTH_CORS_HEADERS,
   authorizationServerMetadata,
-  beginAuthorize,
-  approveAuthorize,
-  exchangeToken,
-  isOAuthAccessToken,
-  listSessions,
-  mcpUrl,
-  oauthCallback,
   protectedResourceMetadata,
   registerClient,
-  revokeSessions,
-  revokeToken,
   unauthorized,
+} from "./oauth/metadata.js";
+export {
+  approveAuthorize,
+  beginAuthorize,
+  oauthCallback,
+} from "./oauth/authorize.js";
+export {
+  exchangeToken,
+  isOAuthAccessToken,
+  revokeToken,
   verifyAccessToken,
-} from "./oauth/endpoints.js";
+} from "./oauth/tokens.js";
+export type { SessionSummary } from "./oauth/sessions.js";
+export { listSessions, revokeSessions } from "./oauth/sessions.js";
 export type { PocketIdConfig } from "./oauth/pocketid.js";
 export { resetPocketIdDiscoveryCache } from "./oauth/pocketid.js";
 export {

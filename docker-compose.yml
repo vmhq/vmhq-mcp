@@ -1,6 +1,6 @@
 services:
   vmhq-mcp:
-    image: ${VMHQ_MCP_IMAGE:-git.vmhq.cl/vmhq/vmhq-mcp:latest}
+    image: ${VMHQ_MCP_IMAGE:-registry.vmhq.cl/vmhq/vmhq-mcp:latest}
     build:
       context: .
     env_file:

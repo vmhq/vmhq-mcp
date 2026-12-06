@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createMcpServer, operationBody, type SessionStore, type ToolTier } from "../src/mcp.js";
+import { createMcpServer, isReadOnlyUrl, operationBody, type SessionStore, type ToolTier } from "../src/mcp.js";
 import { generateOpenApiSpec } from "../src/openapi.js";
 import type { ApiEndpoint } from "../src/apiCatalog.js";
 import type { ProxmoxSshConfig } from "../src/sshClient.js";
@@ -451,5 +451,20 @@ describe("disabled services are not exposed", () => {
     const spec = generateOpenApiSpec([searxng], "https://mcp.example.com");
     expect(spec.tags.map((t) => t.name)).toEqual(["SearXNG"]);
     expect(Object.keys(spec.paths).every((p) => p.startsWith("/searxng/"))).toBe(true);
+  });
+});
+
+describe("isReadOnlyUrl cache isolation", () => {
+  test("keys compiled route patterns by service id and baseUrl without cross-origin or prefix bleed", () => {
+    const rootService: ServiceDefinition = { ...miniflux, baseUrl: "http://miniflux-a.lan" };
+    const subPathService: ServiceDefinition = { ...miniflux, baseUrl: "http://miniflux-b.lan/rss" };
+
+    expect(isReadOnlyUrl(rootService, new URL("http://miniflux-a.lan/v1/entries"))).toBe(true);
+    expect(isReadOnlyUrl(subPathService, new URL("http://miniflux-b.lan/rss/v1/entries"))).toBe(true);
+
+    // Neither definition may accept the other's origin or unprefixed/prefixed path.
+    expect(isReadOnlyUrl(rootService, new URL("http://miniflux-b.lan/v1/entries"))).toBe(false);
+    expect(isReadOnlyUrl(subPathService, new URL("http://miniflux-b.lan/v1/entries"))).toBe(false);
+    expect(isReadOnlyUrl(rootService, new URL("http://miniflux-a.lan/rss/v1/entries"))).toBe(false);
   });
 });
