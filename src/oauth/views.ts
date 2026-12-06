@@ -78,8 +78,6 @@ export type ConsentDetails = {
    * the page's `form-action` so the browser follows that redirect.
    */
   providerOrigin?: string;
-  /** Kept for callers using the older view API; destination is always shown. */
-  allowlisted?: boolean;
 };
 
 /**
@@ -169,8 +167,8 @@ export function renderAuthorizeSuccess(redirectUrl: string): Response {
 <body>
   <div class="card">
     <h1>Connected</h1>
-    <p>Authorization succeeded. Returning you to Claude…</p>
-    <p><a href="${href}">Continue to Claude</a> if you are not redirected automatically.</p>
+    <p>Authorization succeeded. Returning you to your client…</p>
+    <p><a href="${href}">Continue to client</a> if you are not redirected automatically.</p>
   </div>
   <script>setTimeout(function(){window.location.replace(${jsUrl});},100);</script>
 </body>

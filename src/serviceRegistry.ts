@@ -1,3 +1,4 @@
+import { readBooleanEnv } from "./env.js";
 import type { ServiceAuth, ServiceDefinition, ServiceId } from "./services.js";
 
 export type ServiceRegistryEntry = {
@@ -8,19 +9,14 @@ export type ServiceRegistryEntry = {
   defaultBaseUrl?: string;
   /** Optional boolean env var (`true`/`false`/`1`/`0`) that disables the service when false, even if `baseUrlEnv` is set. */
   enabledEnv?: string;
-  enabledWhenEnv?: string;
   auth: ServiceAuth | ((readEnv: (name: string, fallback?: string) => string) => ServiceAuth);
   /** Optional read-only credential for the read tier; see ServiceDefinition.readAuth. */
   readAuth?: (readEnv: (name: string, fallback?: string) => string) => ServiceAuth | undefined;
-  defaultPathParams?: (readEnv: (name: string, fallback?: string) => string) => Record<string, string> | undefined;
   timeoutMs?: number;
   pingPath?: string;
   /** Env var that, when truthy, disables TLS verification for this service alone. */
   insecureTlsEnv?: string;
 };
-
-const TRUTHY_FLAG_VALUES = new Set(["true", "1", "yes", "on"]);
-const FALSY_FLAG_VALUES = new Set(["false", "0", "no", "off"]);
 
 /**
  * Parses an optional `*_ENABLED` boolean flag. Unset or empty defaults to true
@@ -32,14 +28,7 @@ export function isEnvEnabled(
   envName: string,
   readEnv: (name: string, fallback?: string) => string,
 ): boolean {
-  const trimmed = readEnv(envName).trim();
-  if (!trimmed) return true;
-
-  const lower = trimmed.toLowerCase();
-  if (TRUTHY_FLAG_VALUES.has(lower)) return true;
-  if (FALSY_FLAG_VALUES.has(lower)) return false;
-
-  throw new Error(`${envName} must be a boolean (true/false/1/0). Got: ${trimmed}`);
+  return readBooleanEnv(envName, true, readEnv);
 }
 
 /**
@@ -80,8 +69,7 @@ function readInsecureTls(entry: ServiceRegistryEntry, baseUrl: string, readEnv: 
     return false;
   }
 
-  const raw = readEnv(entry.insecureTlsEnv).toLowerCase();
-  if (raw !== "true" && raw !== "1") {
+  if (!readBooleanEnv(entry.insecureTlsEnv, false, readEnv)) {
     return false;
   }
 
@@ -252,10 +240,6 @@ export function serviceFromRegistryEntry(
     return undefined;
   }
 
-  if (entry.enabledWhenEnv && !readEnv(entry.enabledWhenEnv).trim()) {
-    return undefined;
-  }
-
   const baseUrl = (entry.baseUrlEnv ? readEnv(entry.baseUrlEnv, entry.defaultBaseUrl) : entry.defaultBaseUrl ?? "").trim();
   if (!baseUrl) {
     return undefined;
@@ -271,7 +255,6 @@ export function serviceFromRegistryEntry(
     auth,
     ...(readAuth ? { readAuth } : {}),
     defaultPathPrefix: entry.defaultPathPrefix,
-    defaultPathParams: entry.defaultPathParams?.(readEnv),
     timeoutMs: entry.timeoutMs,
     pingPath: entry.pingPath,
     insecureTls: readInsecureTls(entry, baseUrl, readEnv),

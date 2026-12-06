@@ -1,11 +1,9 @@
 import { filterFields, parseFields } from "./fieldFilter.js";
 import { readStreamTextCapped } from "./httpGuards.js";
 import { log } from "./logger.js";
-import { buildFormData, isMultipartBody } from "./multipart.js";
 import type { ServiceAuth, ServiceDefinition, ServiceId, ServiceMethod, ServiceRequestInput } from "./services.js";
 
 export { filterFields, parseFields, type ParsedField } from "./fieldFilter.js";
-export { isMultipartBody, type MultipartBody } from "./multipart.js";
 
 /**
  * Caller headers that are never forwarded: credentials (the server injects its
@@ -92,7 +90,7 @@ function normalizedError(type: NormalizedErrorType, service: ServiceDefinition, 
 }
 
 function requiredTokenEnv(auth: ServiceAuth): string | undefined {
-  if (auth.type === "bearer" || auth.type === "header" || auth.type === "prefixed") {
+  if (auth.type === "bearer" || auth.type === "header") {
     return auth.tokenEnv;
   }
   return undefined;
@@ -122,11 +120,7 @@ function authHeaders(auth: ServiceAuth): Record<string, string> {
     return { Authorization: `Bearer ${token}` };
   }
 
-  if (auth.type === "header") {
-    return { [auth.headerName]: token };
-  }
-
-  return { Authorization: `${auth.prefix}${token}` };
+  return { [auth.headerName]: token };
 }
 
 function cleanHeaders(headers: Record<string, string> | undefined, readOnly = false): Record<string, string> {
@@ -307,12 +301,8 @@ export async function callService(
   let body: BodyInit | undefined;
 
   if (input.body !== undefined && input.method !== "GET") {
-    if (isMultipartBody(input.body)) {
-      body = buildFormData(input.body);
-    } else {
-      body = typeof input.body === "string" ? input.body : JSON.stringify(input.body);
-      if (!headers.has("content-type")) headers.set("Content-Type", "application/json");
-    }
+    body = typeof input.body === "string" ? input.body : JSON.stringify(input.body);
+    if (!headers.has("content-type")) headers.set("Content-Type", "application/json");
   }
 
   const timeoutMs = options.timeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS;

@@ -142,6 +142,20 @@ describe("loadProxmoxSshConfig", () => {
     process.env.PROXMOX_SSH_ENABLED = "disabled";
     expect(() => loadProxmoxSshConfig()).toThrow("PROXMOX_SSH_ENABLED must be a boolean");
   });
+
+  test("parses PROXMOX_SSH_SUDO with unified boolean rules and rejects invalid values", () => {
+    process.env.PROXMOX_SSH_HOST = "192.168.1.10";
+    for (const truthy of ["true", "1", "yes", "on"]) {
+      process.env.PROXMOX_SSH_SUDO = truthy;
+      expect(loadProxmoxSshConfig()?.sudo).toBe(true);
+    }
+    for (const falsy of ["false", "0", "no", "off", ""]) {
+      process.env.PROXMOX_SSH_SUDO = falsy;
+      expect(loadProxmoxSshConfig()?.sudo).toBe(false);
+    }
+    process.env.PROXMOX_SSH_SUDO = "maybe";
+    expect(() => loadProxmoxSshConfig()).toThrow("PROXMOX_SSH_SUDO must be a boolean");
+  });
 });
 
 /**

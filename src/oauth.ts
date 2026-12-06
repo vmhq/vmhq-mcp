@@ -14,7 +14,7 @@
  *   ./oauth/sessions.ts    – admin session inventory and revocation
  */
 export type { OAuthConfig } from "./oauth/shared.js";
-export { OAUTH_CORS_HEADERS, mcpUrl } from "./oauth/shared.js";
+export { OAUTH_CORS_HEADERS } from "./oauth/shared.js";
 export {
   authorizationServerMetadata,
   protectedResourceMetadata,

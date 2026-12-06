@@ -2,7 +2,7 @@
  * Per-service HTTP API tools: `*_api_reference`, `*_operation`, and `*_request`.
  */
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { API_CATALOGS, catalogFor, endpointFor, type ApiEndpoint } from "../apiCatalog.js";
+import { API_CATALOGS, catalogFor, endpointFor } from "../apiCatalog.js";
 import type { ToolTier } from "../mcpEndpoints.js";
 import { callService, interpolatePath } from "../serviceClient.js";
 import type { ServiceDefinition, ServiceRequestInput } from "../services.js";
@@ -16,36 +16,6 @@ import {
   textResult,
   type RequestContext,
 } from "./shared.js";
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-export function operationBody(endpoint: ApiEndpoint, inputBody: unknown): unknown {
-  if (!endpoint.defaultBody) {
-    return inputBody;
-  }
-
-  if (inputBody === undefined) {
-    return { ...endpoint.defaultBody };
-  }
-
-  let body = inputBody;
-
-  if (typeof body === "string") {
-    try {
-      body = JSON.parse(body);
-    } catch {
-      // leave as string
-    }
-  }
-
-  if (!isPlainObject(body)) {
-    return inputBody;
-  }
-
-  return { ...endpoint.defaultBody, ...body };
-}
 
 function compactCatalog(serviceId: keyof typeof API_CATALOGS, tier: ToolTier, group?: string, search?: string): unknown {
   const catalog = catalogFor(serviceId);
@@ -127,9 +97,9 @@ export function registerServiceTools(
         service,
         {
           method: endpoint.method,
-          path: interpolatePath(endpoint.path, { ...service.defaultPathParams, ...input.pathParams }),
+          path: interpolatePath(endpoint.path, input.pathParams),
           query: input.query,
-          body: operationBody(endpoint, input.body),
+          body: input.body,
           headers: input.headers,
           fields: input.fields,
           maxLength: input.maxLength,

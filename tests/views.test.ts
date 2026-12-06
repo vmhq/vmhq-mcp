@@ -18,26 +18,24 @@ describe("renderAuthorizeSuccess", () => {
 });
 
 describe("renderAuthorizeConsent", () => {
-  test("names the destination only when no allowlist is enforced", async () => {
-    const open = await renderAuthorizeConsent("https://id.example.com/authorize", {
+  test("always names the redirect destination and embeds the transaction token", async () => {
+    const html = await renderAuthorizeConsent("txn-token-123", {
       redirectUri: "https://evil.example.com/cb",
       clientName: "Claude",
-      allowlisted: false,
     }).text();
-    expect(open).toContain("<strong>evil.example.com</strong>");
+    expect(html).toContain("<strong>evil.example.com</strong>");
+    expect(html).toContain('name="transaction" value="txn-token-123"');
 
-    const enforced = await renderAuthorizeConsent("https://id.example.com/authorize", {
+    const claudeHtml = await renderAuthorizeConsent("txn-token-456", {
       redirectUri: "https://claude.ai/api/mcp/auth_callback",
       clientName: "Claude",
-      allowlisted: true,
     }).text();
-    expect(enforced).toContain("<strong>claude.ai</strong>");
+    expect(claudeHtml).toContain("<strong>claude.ai</strong>");
   });
 
   test("escapes the destination like everything else on the page", async () => {
-    const html = await renderAuthorizeConsent("https://id.example.com/authorize", {
+    const html = await renderAuthorizeConsent("txn-token-789", {
       redirectUri: "myapp://<img src=x onerror=alert(1)>/cb",
-      allowlisted: false,
     }).text();
     expect(html).not.toContain("<img");
   });

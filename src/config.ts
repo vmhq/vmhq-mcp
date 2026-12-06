@@ -1,5 +1,5 @@
 import type { ServiceDefinition } from "./services.js";
-import { readCsvEnv, readNonNegativeNumberEnv, readPositiveNumberEnv } from "./env.js";
+import { readBooleanEnv, readCsvEnv, readNonNegativeNumberEnv, readPositiveNumberEnv } from "./env.js";
 import { allowedRedirectHosts } from "./oauth/redirectUri.js";
 import { log } from "./logger.js";
 import { STATIC_TOKEN_TIERS, type StaticTokenTier } from "./mcpEndpoints.js";
@@ -128,7 +128,7 @@ export function loadProxmoxSshConfig(): ProxmoxSshConfig | undefined {
     timeoutMs: readPositiveNumberEnv("PROXMOX_SSH_TIMEOUT_MS", 120_000),
     maxOutputChars: readPositiveNumberEnv("PROXMOX_SSH_MAX_OUTPUT", 30_000),
     allowedVmids: parseVmidList(readEnv("PROXMOX_SSH_ALLOWED_VMIDS")),
-    sudo: readEnv("PROXMOX_SSH_SUDO").toLowerCase() === "true",
+    sudo: readBooleanEnv("PROXMOX_SSH_SUDO", false, readEnv),
     containerShell,
     jobDir: readEnv("PROXMOX_SSH_JOB_DIR", "/var/log/vmhq-mcp"),
     // 0 disables background job file pruning; negative values are invalid.
@@ -189,7 +189,7 @@ export function loadConfig(): AppConfig {
 
   // Trusting every proxy header at once means any one the proxy does not strip
   // is the client's to set. Say so once, like the redirect allowlist above.
-  if ((readEnv("MCP_TRUST_PROXY", "true").toLowerCase() !== "false") && !trustedIpHeader()) {
+  if (readBooleanEnv("MCP_TRUST_PROXY", true, readEnv) && !trustedIpHeader()) {
     log("error", "rate_limit_proxy_header_not_pinned", {
       hint: "Set MCP_TRUSTED_IP_HEADER to the one header your reverse proxy sets (e.g. cf-connecting-ip or x-forwarded-for), or MCP_TRUST_PROXY=false if nothing sits in front of this server.",
     });

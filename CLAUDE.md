@@ -38,7 +38,7 @@ The HTTP server also exposes `/health`, `/icon.svg`, RFC 9728/8414 OAuth discove
 - `src/server.ts` — Pure HTTP request handler factory (`createFetchHandler(config, { iconSvg })`), kept separate from `index.ts` so tests can exercise every route, header, CORS preflight, and auth tier in-process without binding a port. Routes `/health`, `/icon.svg`, OAuth discovery/endpoints, `/mcp`, `/mcp/read`, `/openapi.json`, and `/docs`. Creates a fresh `McpServer` + `WebStandardStreamableHTTPServerTransport` pair per MCP request, wraps all responses with common security headers (`HSTS` on HTTPS `MCP_PUBLIC_URL`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `X-Permitted-Cross-Domain-Policies`), enforces `MCP_ALLOWED_HOSTS` DNS-rebinding protection when configured, and applies per-IP rate limits (including the narrower `mcp_auth_failure` bucket).
 - `src/mcpEndpoints.ts` — Shared endpoint-to-tier table (`MCP_ENDPOINTS`: `/mcp` → `"admin"`, `/mcp/read` → `"read"`), `ToolTier`, `StaticTokenTier` (`"admin"` | `"read"` | `"off"`), and `staticTokenOpens()`.
 - `src/config.ts` — `loadConfig()`, `loadProxmoxSshConfig()`, `readStaticTokenTier()`. Validates required vars (`MCP_ACCESS_TOKEN` ≥ 32 chars unless `MCP_STATIC_TOKEN_TIER=off`; `MCP_PUBLIC_URL` when PocketID is configured), maps `SERVICE_REGISTRY` to enabled `ServiceDefinition[]`, validates `POCKETID_ISSUER` HTTPS policy, SSH host-fingerprint/shell rules, and emits startup security warnings.
-- `src/env.ts` — Side-effect-free env parsers (`readPositiveNumberEnv`, `readNonNegativeNumberEnv`, `readCsvEnv`).
+- `src/env.ts` — Side-effect-free env parsers (`readPositiveNumberEnv`, `readNonNegativeNumberEnv`, `readBooleanEnv`, `readCsvEnv`).
 - `src/atomicFile.ts` — `writeJsonAtomic()` atomic JSON persistence with owner-only `0600` permissions (shared by OAuth state and SSH known-hosts).
 - `src/httpGuards.ts` — `MAX_REQUEST_BODY_BYTES` (1 MiB), `requestBodyTooLarge()`, `RequestBodyTooLargeError`, `readStreamTextCapped()`, and `readBodyTextCapped()`.
 - `src/rateLimit.ts` — In-memory per-IP rate limits (`oauth_authorize`, `oauth_register`, `oauth_token`, `oauth_revoke`, `mcp`, `mcp_auth_failure`) with `MCP_TRUST_PROXY`, `MCP_TRUSTED_IP_HEADER`, and socket IP fallback.
@@ -46,11 +46,11 @@ The HTTP server also exposes `/health`, `/icon.svg`, RFC 9728/8414 OAuth discove
 
 ### MCP Server (`src/mcp.ts` + `src/mcp/`)
 
-- `src/mcp.ts` — `createMcpServer()` entrypoint and public re-exports (`isReadOnlyEndpoint`, `isReadOnlyUrl`, `operationBody`, `ToolTier`, `RequestContext`, `SessionStore`). Defaults `tier` to `"admin"` so an omitted tier cannot silently widen access; injects `SessionStore` via options so `mcp.ts` never imports `oauth.ts`.
+- `src/mcp.ts` — `createMcpServer()` entrypoint and public re-exports (`isReadOnlyEndpoint`, `isReadOnlyUrl`, `ToolTier`, `RequestContext`, `SessionStore`). Defaults `tier` to `"admin"` so an omitted tier cannot silently widen access; injects `SessionStore` via options so `mcp.ts` never imports `oauth.ts`.
 - `src/mcp/shared.ts` — Shared Zod input schemas, `RequestContext`, `SessionStore`, and response helpers (`textResult`, `errorResult`, `readTierRefusal`, `maxLength` truncation).
 - `src/mcp/readPolicy.ts` — Read-tier enforcement: `isReadOnlyEndpoint()` (`GET` and not `destructive` in the catalog) and `isReadOnlyUrl()` (precompiled per-`(service.id, baseUrl)` regex allowlist of catalogued safe GET paths, rejects ambiguous escapes/separators, and requires Miniflux `/fetch-content` `update_content` to be absent or `false`). Applied to `*_operation`, `*_request`, and every redirect hop.
 - `src/mcp/statusTools.ts` — Registers `vmhq_status` (always available, reports active tier, supports `ping: true` with 3 s timeout across enabled HTTP services and Proxmox SSH), `vmhq_find_operation` (cross-service keyword/method search filtered by tier), and admin-tier `vmhq_sessions` (lists and revokes active OAuth sessions).
-- `src/mcp/serviceTools.ts` — Registers three tools per enabled service (`*_api_reference`, `*_operation`, `*_request`, derived from `service.id`), merges `defaultBody` via `operationBody()`, and passes `readOnly: true` + `allowUrl` on the read tier.
+- `src/mcp/serviceTools.ts` — Registers three tools per enabled service (`*_api_reference`, `*_operation`, `*_request`, derived from `service.id`) and passes `readOnly: true` + `allowUrl` on the read tier.
 - `src/mcp/proxmoxSshTools.ts` — When `PROXMOX_SSH_HOST` is configured (and `PROXMOX_SSH_ENABLED` is not false), registers `proxmox_lxc_list` and `proxmox_job_status` on both tiers, and `proxmox_lxc_exec` / `proxmox_node_exec` on the admin tier only.
 
 ### OAuth Bridge (`src/oauth.ts` + `src/oauth/`)
@@ -69,11 +69,10 @@ The HTTP server also exposes `/health`, `/icon.svg`, RFC 9728/8414 OAuth discove
 
 ### Services, HTTP Client & OpenAPI
 
-- `src/services.ts` — Types only: `ServiceId`, `ServiceAuth` (five auth modes), `ServiceDefinition`, `SERVICE_METHODS`, `ServiceRequestInput`.
-- `src/serviceRegistry.ts` — Declarative `SERVICE_REGISTRY` (env vars, `enabledEnv`, `auth`, optional `readAuth`, `defaultPathPrefix`, `defaultPathParams`, `timeoutMs`, `pingPath`, `insecureTlsEnv`), plus `isEnvEnabled()`, `isPrivateHost()`, and `serviceFromRegistryEntry()`.
+- `src/services.ts` — Types only: `ServiceId`, `ServiceAuth` (four auth modes), `ServiceDefinition`, `SERVICE_METHODS`, `ServiceRequestInput`.
+- `src/serviceRegistry.ts` — Declarative `SERVICE_REGISTRY` (env vars, `enabledEnv`, `auth`, optional `readAuth`, `defaultPathPrefix`, `timeoutMs`, `pingPath`, `insecureTlsEnv`), plus `isEnvEnabled()`, `isPrivateHost()`, and `serviceFromRegistryEntry()`.
 - `src/serviceClient.ts` — `callService()`, `buildUrl()`, `interpolatePath()`. Injects auth headers (using `readAuth` on the read tier when configured), blocks `BLOCKED_REQUEST_HEADERS` and `x-forwarded-*` (or allows only `READ_TIER_HEADERS` on the read tier), assembles headers case-insensitively so server credentials always win, caps upstream response bodies at 10 MiB (`MAX_UPSTREAM_BODY_BYTES`), follows redirects manually (`redirect: "manual"`, GET only, max 3 hops, refusing cross-origin hops with `upstream_redirect_blocked` and enforcing `allowUrl` per hop), applies per-service `insecureTls` and timeouts, logs structured events, and normalizes errors.
 - `src/fieldFilter.ts` — Dotted-path JSON `fields` projection with prototype-pollution guards and Miniflux `{ total, entries }` awareness.
-- `src/multipart.ts` — `{ _multipart: true }` detection and `FormData` builder (base64 or raw bytes).
 - `src/apiCatalog.ts` — Static `API_CATALOGS: Record<ServiceId, ApiCatalog>`, `catalogFor()`, `endpointFor()`.
 - `src/openapi.ts` — `generateOpenApiSpec()` (OpenAPI 3.0.3 for enabled services), `renderSwaggerUI()` (pinned SRI-checked Swagger UI), and `SWAGGER_UI_CSP`. Both `/openapi.json` and `/docs` require admin-tier auth.
 
@@ -101,7 +100,6 @@ The three service MCP tools (`*_api_reference`, `*_operation`, `*_request`), `vm
 |------|----------|
 | `bearer` | `Authorization: Bearer <token>` |
 | `header` | Custom header name (e.g., `X-Auth-Token`) |
-| `prefixed` | `Authorization: <prefix><token>` |
 | `static` | Fixed header name/value pair built at startup (Proxmox `PVEAPIToken=`, AdGuard Home `Basic`) |
 | `none` | No auth header added |
 
@@ -109,7 +107,7 @@ The three service MCP tools (`*_api_reference`, `*_operation`, `*_request`), `vm
 
 `MCP_ACCESS_TOKEN` (minimum 32 characters) is the only hard requirement to start (optional when `MCP_STATIC_TOKEN_TIER=off`). `MCP_PUBLIC_URL` is also required once PocketID is configured, because tokens are bound to `<MCP_PUBLIC_URL>/mcp` or `/mcp/read`. `MCP_STATIC_TOKEN_TIER` (`read` default, `admin`, `off`) controls which endpoints the static token opens (`/openapi.json` and `/docs` count as admin).
 
-Service `*_BASE_URL` vars are optional; leaving one empty or setting `<SERVICE>_ENABLED=false` (and `PROXMOX_SSH_ENABLED=false` for SSH) disables that service so it is completely hidden from MCP tools, `vmhq_status`, `vmhq_find_operation`, and `/openapi.json`. Invalid boolean values for `*_ENABLED` throw at startup. Registry entries with `enabledWhenEnv` are disabled unless that env var is present. Service tokens are read lazily at request time — missing tokens return `missing_upstream_credentials`.
+Service `*_BASE_URL` vars are optional; leaving one empty or setting `<SERVICE>_ENABLED=false` (and `PROXMOX_SSH_ENABLED=false` for SSH) disables that service so it is completely hidden from MCP tools, `vmhq_status`, `vmhq_find_operation`, and `/openapi.json`. Boolean flags (`*_ENABLED`, `*_INSECURE_TLS`, `PROXMOX_SSH_SUDO`, `MCP_TRUST_PROXY`) share `readBooleanEnv()` in `src/env.ts` and throw on invalid values. Service tokens are read lazily at request time — missing tokens return `missing_upstream_credentials`.
 
 - **Per-service insecure TLS**: `PROXMOX_INSECURE_TLS=true` and `TELLTALEDNS_INSECURE_TLS=true` disable TLS verification for that service only (per-request `tls: { rejectUnauthorized: false }`), and throw at startup if the base URL points at a public host (`isPrivateHost()`).
 - **Read-tier upstream credentials**: `PROXMOX_READ_TOKEN_ID` / `PROXMOX_READ_TOKEN_SECRET` (for a `PVEAuditor` token) and `TELLTALEDNS_READ_TOKEN` (for a `read`-scoped token) back `/mcp/read` so the upstream itself rejects writes.

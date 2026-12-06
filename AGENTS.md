@@ -27,7 +27,6 @@ Included services (`src/serviceRegistry.ts`): `miniflux`, `karakeep`, `searxng`,
 |------|----------|
 | `bearer` | `Authorization: Bearer ***` |
 | `header` | Custom header name (e.g., `X-Auth-Token`) |
-| `prefixed` | `Authorization: ***` (prefix + token from env) |
 | `static` | Fixed header name/value pair built at startup (used by Proxmox `PVEAPIToken=` and AdGuard Home `Basic`) |
 | `none` | No auth header added |
 
@@ -39,7 +38,7 @@ Miniflux auth mode is controlled by `MINIFLUX_AUTH_MODE`:
 
 Only `MCP_ACCESS_TOKEN` (minimum 32 characters) is required at startup — unless `MCP_STATIC_TOKEN_TIER=off`, in which case it is optional. `MCP_PUBLIC_URL` is also required once PocketID is configured, because issued tokens are bound to `<MCP_PUBLIC_URL>/mcp` or `/mcp/read`. `MCP_STATIC_TOKEN_TIER` (`read` default, `admin`, `off`) controls which endpoints the static token opens (`/openapi.json` and `/docs` count as admin). All other env vars are optional. `MCP_PORT` sets the listen port (default `3010`).
 
-A service is silently **disabled** when its `*_BASE_URL` is empty/unset or when its `<SERVICE>_ENABLED` flag is falsy (`false`/`0`/`no`/`off`; `PROXMOX_SSH_ENABLED` does the same for Proxmox SSH). Disabled services are not exposed anywhere in the MCP (no tools registered, omitted from `vmhq_status`, `vmhq_find_operation`, and `/openapi.json`). Invalid values for `*_ENABLED` throw at startup. Registry entries with `enabledWhenEnv` are disabled unless that env var is present. Service tokens are read lazily at request time from `process.env` — missing tokens produce a normalized `missing_upstream_credentials` tool error instead of crashing.
+A service is silently **disabled** when its `*_BASE_URL` is empty/unset or when its `<SERVICE>_ENABLED` flag is falsy (`false`/`0`/`no`/`off`; `PROXMOX_SSH_ENABLED` does the same for Proxmox SSH). Disabled services are not exposed anywhere in the MCP (no tools registered, omitted from `vmhq_status`, `vmhq_find_operation`, and `/openapi.json`). Boolean flags (`*_ENABLED`, `*_INSECURE_TLS`, `PROXMOX_SSH_SUDO`, `MCP_TRUST_PROXY`) share `readBooleanEnv()` in `src/env.ts` and throw on invalid values. Service tokens are read lazily at request time from `process.env` — missing tokens produce a normalized `missing_upstream_credentials` tool error instead of crashing.
 
 `PROXMOX_INSECURE_TLS=true` and `TELLTALEDNS_INSECURE_TLS=true` disable TLS certificate verification for that upstream only (for self-signed certs on local networks). Both are resolved declaratively via `insecureTlsEnv` in `serviceRegistry.ts` and applied as a per-request `tls: { rejectUnauthorized: false }` option on that service's `fetch`, so every other upstream keeps verifying normally (unlike process-wide `NODE_TLS_REJECT_UNAUTHORIZED=0`). `readInsecureTls()` throws at startup if the flag is set while the base URL points at a public host, as checked by `isPrivateHost()`.
 
@@ -103,4 +102,4 @@ Every token is bound to `<MCP_PUBLIC_URL>/mcp` or `/mcp/read` (no `resource` def
 - `src/mcp.ts` assembles tools from `src/mcp/` (`shared.ts`, `readPolicy.ts`, `statusTools.ts`, `serviceTools.ts`, `proxmoxSshTools.ts`). Never import `src/oauth.ts` from `src/mcp.ts` — inject `SessionStore` via `CreateMcpServerOptions.sessions`.
 - `src/oauth.ts`, `src/rateLimit.ts`, and `src/logger.ts` are active runtime modules; keep docs and tests aligned when changing auth, request limits, or structured logging.
 - `src/openapi.ts` generates OpenAPI 3.0.3 (`generateOpenApiSpec`) and Swagger UI HTML (`renderSwaggerUI` + `SWAGGER_UI_CSP`); both `/openapi.json` and `/docs` require admin-tier authentication.
-- Response body parsing in `src/serviceClient.ts` returns `null` for empty bodies, parsed JSON for `application/json` / `+json`, and raw text otherwise; `src/fieldFilter.ts` handles dotted-path `fields` projection and `src/multipart.ts` handles `{ _multipart: true }` uploads.
+- Response body parsing in `src/serviceClient.ts` returns `null` for empty bodies, parsed JSON for `application/json` / `+json`, and raw text otherwise; `src/fieldFilter.ts` handles dotted-path `fields` projection.

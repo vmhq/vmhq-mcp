@@ -95,12 +95,19 @@ describe("proxmox insecure TLS", () => {
     expect(service?.insecureTls).toBe(false);
   });
 
-  test("a non-truthy value keeps verification on", () => {
+  test("a non-truthy value keeps verification on and invalid values throw", () => {
     const service = serviceFromRegistryEntry(
       entryFor("proxmox"),
       makeReadEnv({ ...baseEnv, PROXMOX_INSECURE_TLS: "false" }),
     );
     expect(service?.insecureTls).toBe(false);
+
+    expect(() =>
+      serviceFromRegistryEntry(
+        entryFor("proxmox"),
+        makeReadEnv({ ...baseEnv, PROXMOX_INSECURE_TLS: "invalid" }),
+      ),
+    ).toThrow("PROXMOX_INSECURE_TLS must be a boolean");
   });
 
   test("throws when enabled for a public host", () => {

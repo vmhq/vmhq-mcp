@@ -27,7 +27,6 @@ import type { ProxmoxSshConfig } from "./ssh/types.js";
 export type { ToolTier };
 export type { RequestContext, SessionStore } from "./mcp/shared.js";
 export { isReadOnlyEndpoint, isReadOnlyUrl } from "./mcp/readPolicy.js";
-export { operationBody } from "./mcp/serviceTools.js";
 
 const ICON_MIME_BY_EXTENSION: Record<string, string> = {
   svg: "image/svg+xml",

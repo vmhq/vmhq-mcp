@@ -28,6 +28,24 @@ export function readNonNegativeNumberEnv(name: string, fallback: number): number
   return value;
 }
 
+const TRUTHY_FLAG_VALUES = new Set(["true", "1", "yes", "on"]);
+const FALSY_FLAG_VALUES = new Set(["false", "0", "no", "off"]);
+
+export function readBooleanEnv(
+  name: string,
+  defaultValue: boolean,
+  readEnv: (name: string, fallback?: string) => string = (envName, fallback) => process.env[envName] ?? fallback ?? "",
+): boolean {
+  const trimmed = readEnv(name).trim();
+  if (!trimmed) return defaultValue;
+
+  const lower = trimmed.toLowerCase();
+  if (TRUTHY_FLAG_VALUES.has(lower)) return true;
+  if (FALSY_FLAG_VALUES.has(lower)) return false;
+
+  throw new Error(`${name} must be a boolean (true/false/1/0). Got: ${trimmed}`);
+}
+
 export function readCsvEnv(name: string, options?: { lowercase?: boolean }): string[] {
   return (process.env[name] ?? "")
     .split(",")

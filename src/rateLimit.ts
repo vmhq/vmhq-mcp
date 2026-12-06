@@ -1,3 +1,5 @@
+import { readBooleanEnv } from "./env.js";
+
 const windows = new Map<string, Map<string, { count: number; resetAt: number }>>();
 
 const UNKNOWN_CLIENT_KEY = "__no_client_ip__";
@@ -13,7 +15,7 @@ const UNKNOWN_CLIENT_KEY = "__no_client_ip__";
  * so there is no shared global bucket that one client could exhaust for all.
  */
 function trustProxyHeaders(): boolean {
-  return (process.env.MCP_TRUST_PROXY ?? "true").toLowerCase() !== "false";
+  return readBooleanEnv("MCP_TRUST_PROXY", true);
 }
 
 /** Headers consulted, in order, when no single header has been pinned. */

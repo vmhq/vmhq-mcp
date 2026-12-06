@@ -54,10 +54,6 @@ export function baseUrl(config: OAuthConfig, req: Request): string {
   return config.publicUrl ? config.publicUrl.replace(/\/$/, "") : new URL(req.url).origin;
 }
 
-export function mcpUrl(config: OAuthConfig, req: Request): string {
-  return `${baseUrl(config, req)}/mcp`;
-}
-
 /**
  * The two resources this server issues tokens for (RFC 8707). Every token is
  * bound to one of them, and the tier it opens follows from which.

@@ -8,7 +8,6 @@ export type ApiEndpoint = {
   group: string;
   query?: string[];
   body?: string;
-  defaultBody?: Record<string, unknown>;
   notes?: string;
   destructive?: boolean;
 };
