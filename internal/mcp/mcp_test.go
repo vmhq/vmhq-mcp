@@ -1,0 +1,250 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/vmhq/vmhq-mcp/internal/endpoints"
+	"github.com/vmhq/vmhq-mcp/internal/services"
+	"github.com/vmhq/vmhq-mcp/internal/ssh"
+)
+
+type rtFunc func(*http.Request) (*http.Response, error)
+
+func (f rtFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type stubSessions struct {
+	items   []any
+	revoked int
+}
+
+func (s *stubSessions) List() []any { return s.items }
+func (s *stubSessions) Revoke(filter SessionRevokeFilter) int {
+	s.revoked++
+	return 2
+}
+
+func TestTierToolRegistration(t *testing.T) {
+	sshCfg := &ssh.Config{Host: "192.168.3.10", Port: 22, User: "root", ContainerShell: "/bin/sh", JobDir: "/var/log/vmhq-mcp"}
+	svcs := []services.ServiceDefinition{
+		{ID: services.ServiceMiniflux, Title: "Miniflux", BaseURL: "https://miniflux.example", Auth: services.ServiceAuth{Type: services.AuthNone}, DefaultPathPrefix: "/v1"},
+	}
+
+	adminSrv := NewServer(ServerOptions{Services: svcs, ProxmoxSSH: sshCfg, Tier: endpoints.TierAdmin, Sessions: &stubSessions{}})
+	readSrv := NewServer(ServerOptions{Services: svcs, ProxmoxSSH: sshCfg, Tier: endpoints.TierRead, Sessions: &stubSessions{}})
+
+	hasTool := func(srv *Server, name string) bool {
+		for _, td := range srv.Tools() {
+			if td.Name == name {
+				return true
+			}
+		}
+		return false
+	}
+
+	for _, adminOnly := range []string{"proxmox_lxc_exec", "proxmox_node_exec", "vmhq_sessions"} {
+		if !hasTool(adminSrv, adminOnly) {
+			t.Errorf("expected admin tier to have %s", adminOnly)
+		}
+		if hasTool(readSrv, adminOnly) {
+			t.Errorf("expected read tier NOT to register %s", adminOnly)
+		}
+	}
+	for _, both := range []string{"vmhq_status", "vmhq_find_operation", "proxmox_lxc_list", "proxmox_job_status", "miniflux_api_reference", "miniflux_operation", "miniflux_request"} {
+		if !hasTool(adminSrv, both) || !hasTool(readSrv, both) {
+			t.Errorf("expected both tiers to have %s", both)
+		}
+	}
+}
+
+func TestReadPolicyMinifluxMutationRegressions(t *testing.T) {
+	t.Setenv("MCP_LOG_LEVEL", "silent")
+	svc := services.ServiceDefinition{
+		ID: services.ServiceMiniflux, Title: "Miniflux", BaseURL: "https://miniflux.example",
+		Auth: services.ServiceAuth{Type: services.AuthNone}, DefaultPathPrefix: "/v1",
+	}
+
+	var requested []string
+	transport := rtFunc(func(r *http.Request) (*http.Response, error) {
+		requested = append(requested, r.URL.String())
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Content-Type", "application/json")
+		_, _ = rec.WriteString(`{"content":"ok"}`)
+		return rec.Result(), nil
+	})
+
+	for _, tier := range []endpoints.ToolTier{endpoints.TierRead, endpoints.TierAdmin} {
+		srv := NewServer(ServerOptions{Services: []services.ServiceDefinition{svc}, Tier: tier, HTTPTransport: transport})
+
+		variants := []struct {
+			tool string
+			args map[string]any
+		}{
+			{"miniflux_operation", map[string]any{"operationId": "fetch_entry_content", "pathParams": map[string]any{"entryID": 1}, "query": map[string]any{"update_content": true}}},
+			{"miniflux_request", map[string]any{"method": "GET", "path": "/v1/entries/1/fetch-content?update_content=true"}},
+			{"miniflux_request", map[string]any{"method": "GET", "path": "/v1/entries/1/fetch-content?update_content=false&update_content=true"}},
+			{"miniflux_request", map[string]any{"method": "GET", "path": "/v1/entries/1/%66etch-content?update_content=true"}},
+			{"miniflux_request", map[string]any{"method": "GET", "path": "/v1/entries/2/../1/fetch-content?update_content=true"}},
+		}
+
+		before := len(requested)
+		for _, v := range variants {
+			res, ok := srv.CallTool(context.Background(), RequestContext{}, v.tool, v.args)
+			if !ok {
+				t.Fatalf("tool %s not found", v.tool)
+			}
+			raw, _ := json.Marshal(res)
+			blocked := strings.Contains(string(raw), "not_available_on_read_tier")
+			if blocked != (tier == endpoints.TierRead) {
+				t.Fatalf("tier=%s variant=%+v blocked=%v raw=%s", tier, v, blocked, string(raw))
+			}
+		}
+		expectedHits := len(variants)
+		if tier == endpoints.TierRead {
+			expectedHits = 0
+		}
+		if len(requested)-before != expectedHits {
+			t.Fatalf("tier=%s expected %d upstream requests, got %d", tier, expectedHits, len(requested)-before)
+		}
+
+		// Explicit update_content=false succeeds on both tiers.
+		res, _ := srv.CallTool(context.Background(), RequestContext{}, "miniflux_operation", map[string]any{
+			"operationId": "fetch_entry_content",
+			"pathParams":  map[string]any{"entryID": 1},
+			"query":       map[string]any{"update_content": false},
+		})
+		if res.IsError || !strings.HasSuffix(requested[len(requested)-1], "update_content=false") {
+			t.Fatalf("expected update_content=false to succeed, got %+v", res)
+		}
+	}
+
+	// Unknown GET route refused by IsReadOnlyURL.
+	u, _ := url.Parse("https://miniflux.example/unknown")
+	if IsReadOnlyURL(svc, u) {
+		t.Fatal("expected unknown route rejected by IsReadOnlyURL")
+	}
+}
+
+func TestReadTierCredentialsAndHeaderAllowlist(t *testing.T) {
+	t.Setenv("MCP_LOG_LEVEL", "silent")
+	t.Setenv("TELLTALEDNS_TOKEN", "tt_admin")
+	t.Setenv("TELLTALEDNS_READ_TOKEN", "tt_read")
+
+	type seenReq struct {
+		url    string
+		auth   string
+		custom string
+	}
+	var seen []seenReq
+	transport := rtFunc(func(r *http.Request) (*http.Response, error) {
+		seen = append(seen, seenReq{
+			url:    r.URL.String(),
+			auth:   r.Header.Get("Authorization"),
+			custom: r.Header.Get("X-Custom"),
+		})
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Content-Type", "application/json")
+		_, _ = rec.WriteString(`{"ok":true}`)
+		return rec.Result(), nil
+	})
+
+	telltale := services.ServiceDefinition{
+		ID: services.ServiceTelltaleDNS, Title: "TelltaleDNS", BaseURL: "https://dns.example",
+		DefaultPathPrefix: "/api/v1",
+		Auth:              services.ServiceAuth{Type: services.AuthBearer, TokenEnv: "TELLTALEDNS_TOKEN"},
+		ReadAuth:          &services.ServiceAuth{Type: services.AuthBearer, TokenEnv: "TELLTALEDNS_READ_TOKEN"},
+	}
+
+	readSrv := NewServer(ServerOptions{Services: []services.ServiceDefinition{telltale}, Tier: endpoints.TierRead, HTTPTransport: transport})
+	res, _ := readSrv.CallTool(context.Background(), RequestContext{}, "telltaledns_operation", map[string]any{
+		"operationId": "system_info",
+		"headers":     map[string]any{"X-Custom": "should-drop"},
+	})
+	if res.IsError {
+		t.Fatalf("expected system_info to succeed on read tier: %+v", res)
+	}
+
+	// Destructive GET and uncatalogued SSE stream must be blocked on read tier.
+	for _, call := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"telltaledns_operation", map[string]any{"operationId": "backup_download"}},
+		{"telltaledns_operation", map[string]any{"operationId": "blocking_pause", "body": map[string]any{"minutes": 5}}},
+		{"telltaledns_request", map[string]any{"method": "GET", "path": "/api/v1/backup"}},
+		{"telltaledns_request", map[string]any{"method": "GET", "path": "/api/v1/queries/stream"}},
+	} {
+		r, _ := readSrv.CallTool(context.Background(), RequestContext{}, call.tool, call.args)
+		raw, _ := json.Marshal(r)
+		if !strings.Contains(string(raw), "not_available_on_read_tier") {
+			t.Fatalf("expected %+v blocked on read tier, got %s", call, string(raw))
+		}
+	}
+
+	if len(seen) != 1 || seen[0].auth != "Bearer tt_read" || seen[0].custom != "" {
+		t.Fatalf("unexpected upstream call: %+v", seen)
+	}
+}
+
+func TestStatusPingAndProxmoxTools(t *testing.T) {
+	t.Setenv("MCP_LOG_LEVEL", "silent")
+	svc := services.ServiceDefinition{
+		ID: services.ServiceSearXNG, Title: "SearXNG", BaseURL: "http://searxng.local",
+		Auth: services.ServiceAuth{Type: services.AuthNone}, DefaultPathPrefix: "/", PingPath: "/",
+	}
+	transport := rtFunc(func(_ *http.Request) (*http.Response, error) {
+		rec := httptest.NewRecorder()
+		rec.WriteHeader(http.StatusOK)
+		return rec.Result(), nil
+	})
+	sshCfg := &ssh.Config{Host: "192.168.3.10", Port: 22, User: "root", ContainerShell: "/bin/sh", JobDir: "/var/log/vmhq-mcp", AllowedVMIDs: []int{101}}
+	zero := 0
+	mockSSH := func(_ context.Context, cfg ssh.Config, command string, opts ssh.ExecOptions) ssh.ExecResult {
+		stdout := ""
+		if strings.Contains(command, "pct list") {
+			stdout = "VMID       Status     Lock         Name\n101        running                 app\n102        running                 blocked\n"
+		}
+		return ssh.ExecResult{Success: &ssh.ExecSuccess{OK: true, Host: cfg.Host, User: cfg.User, Target: opts.Target, Command: command, ExitCode: &zero, Stdout: stdout}}
+	}
+
+	srv := NewServer(ServerOptions{
+		Services:      []services.ServiceDefinition{svc},
+		ProxmoxSSH:    sshCfg,
+		Tier:          endpoints.TierAdmin,
+		HTTPTransport: transport,
+		SSHRunner:     mockSSH,
+	})
+
+	// vmhq_status with ping=true
+	stRes, _ := srv.CallTool(context.Background(), RequestContext{}, "vmhq_status", map[string]any{"ping": true})
+	if stRes.IsError || !strings.Contains(stRes.Content[0].Text, `"proxmox_ssh"`) || !strings.Contains(stRes.Content[0].Text, `"searxng"`) {
+		t.Fatalf("unexpected vmhq_status result: %+v", stRes)
+	}
+
+	// proxmox_lxc_list filters by allowedVmids
+	listRes, _ := srv.CallTool(context.Background(), RequestContext{}, "proxmox_lxc_list", nil)
+	if listRes.IsError || !strings.Contains(listRes.Content[0].Text, `"app"`) || strings.Contains(listRes.Content[0].Text, `"blocked"`) {
+		t.Fatalf("unexpected proxmox_lxc_list result: %+v", listRes)
+	}
+
+	// proxmox_lxc_exec rejects unsafe shell and disallowed vmid
+	badShell, _ := srv.CallTool(context.Background(), RequestContext{}, "proxmox_lxc_exec", map[string]any{"vmid": 101, "command": "id", "shell": "/bin/sh;whoami"})
+	if !badShell.IsError {
+		t.Fatal("expected unsafe shell error")
+	}
+	badVMID, _ := srv.CallTool(context.Background(), RequestContext{}, "proxmox_lxc_exec", map[string]any{"vmid": 102, "command": "id"})
+	if !badVMID.IsError {
+		t.Fatal("expected disallowed vmid error")
+	}
+
+	// proxmox_job_status rejects path-traversal jobId
+	badJob, _ := srv.CallTool(context.Background(), RequestContext{}, "proxmox_job_status", map[string]any{"jobId": "../etc/passwd"})
+	if !badJob.IsError {
+		t.Fatal("expected invalid jobId rejection")
+	}
+}

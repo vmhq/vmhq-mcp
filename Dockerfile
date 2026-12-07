@@ -1,22 +1,36 @@
-# Pinned by digest so a rebuild cannot pick up a different image under the
-# same tag; Dependabot proposes digest bumps (.github/dependabot.yml).
-FROM oven/bun:1.3-alpine@sha256:5acc90a93e91ff07bf72aa90a7c9f0fa189765aec90b47bdbf2152d2196383c0 AS base
+# syntax=docker/dockerfile:1
+
+FROM golang:1.27-alpine AS builder
+WORKDIR /build
+
+RUN apk add --no-cache ca-certificates tzdata \
+  && addgroup -S app && adduser -S app -G app \
+  && mkdir -p /data && chown app:app /data
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY cmd ./cmd
+COPY internal ./internal
+
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+  go build -trimpath -ldflags="-s -w" -o /out/vmhq-mcp ./cmd/vmhq-mcp
+
+FROM scratch
 WORKDIR /app
 
-COPY package.json bun.lock* ./
-# Bun runs the TypeScript sources directly, so the dev toolchain stays out.
-RUN bun install --frozen-lockfile --production
+COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+COPY --from=builder /etc/passwd /etc/passwd
+COPY --from=builder /etc/group /etc/group
+COPY --from=builder --chown=app:app /data /app/data
+COPY --from=builder /out/vmhq-mcp /app/vmhq-mcp
 
-COPY tsconfig.json ./
-COPY src ./src
-
-ENV NODE_ENV=production
 ENV MCP_PORT=3010
+ENV GOMEMLIMIT=64MiB
 
-RUN addgroup -S app && adduser -S app -G app \
-  && mkdir -p /app/data \
-  && chown -R app:app /app/data
 USER app
 
 EXPOSE 3010
-CMD ["bun", "src/index.ts"]
+ENTRYPOINT ["/app/vmhq-mcp"]

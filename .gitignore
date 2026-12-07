@@ -1,13 +1,14 @@
-node_modules
 .env
 .env.*
 !.env.example
-dist
-coverage
+/vmhq-mcp
+bin/
+dist/
+coverage/
 .DS_Store
 .claude/worktrees/
 .rtk/
 
-# Runtime OAuth state (never commit)
+# Runtime OAuth state & SSH known hosts (never commit)
 data/*
 !data/.gitkeep

@@ -1,0 +1,13 @@
+.git
+.github
+.forgejo
+.claude
+.agents
+.entire
+.rtk
+data
+*.md
+.env
+.env.*
+/vmhq-mcp
+bin/
