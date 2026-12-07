@@ -25,10 +25,20 @@ Proxmox additionally supports optional SSH shell tools, so an agent can maintain
 
 ## Local development
 
+Requires Go 1.27+.
+
 ```bash
-bun install
 cp .env.example .env
-bun run dev
+set -a && source .env && set +a
+go run ./cmd/vmhq-mcp
+```
+
+Run checks and tests:
+
+```bash
+go vet ./...
+go test -race -count=1 ./...
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" ./cmd/vmhq-mcp
 ```
 
 The MCP endpoint is available at:
@@ -145,6 +155,7 @@ PROXMOX_TOKEN_SECRET=
 # PROXMOX_READ_TOKEN_SECRET=
 # Skip TLS verification for Proxmox only (self-signed PVE cluster CA on :8006).
 # Only accepted when PROXMOX_BASE_URL points at a private-network host.
+# Prefer a hostname covered by the node certificate + SSL_CERT_FILE when possible.
 # PROXMOX_INSECURE_TLS=true
 
 # Proxmox SSH (shell access for a maintainer agent)
@@ -190,7 +201,8 @@ PROXMOX_TOKEN_SECRET=
 MINIFLUX_AUTH_MODE=x-auth-token
 
 # Optional runtime/security settings
-# Restrict CORS to a specific origin (e.g. https://claude.ai). Defaults to *.
+# Browser origin allowed on /mcp preflights (e.g. https://claude.ai). Unset means
+# no Access-Control-Allow-Origin at all on /mcp; the OAuth endpoints keep their *.
 # MCP_CORS_ORIGIN=https://claude.ai
 
 # Comma-separated hosts allowed to receive OAuth authorization codes. Dynamic
@@ -443,7 +455,7 @@ upstream credential backs the tier as well.
 - Pin the node's host key with `PROXMOX_SSH_HOST_FINGERPRINT`. It is required when the node is not on a private network, and the server refuses to start without it there. On a private network the first connection pins whatever key answers and records it in `PROXMOX_SSH_KNOWN_HOSTS_PATH` (default `./data/proxmox-known-hosts.json`); a later key change is then refused. If the node's key changed for a reason you know about, delete its entry from that file.
 - Every command is logged as a structured `ssh_exec_started` / `ssh_exec_finished` event naming the person who ran it, so `MCP_LOG_LEVEL=info` gives you an audit trail. Commands are truncated and common secret shapes (`password=`, `-p<value>`, `Authorization:`, `Bearer …`) are redacted first. That is a reduction in exposure, not a guarantee — pass secrets on **stdin**, which is never logged, rather than on the command line.
 
-A foreground command that hits its timeout is disconnected but **keeps running on the target**: stdin is closed as soon as the command starts, and ssh2 will only send a signal request while the channel is still writable, so nothing can reach the remote process afterwards. Use `background: true` for anything that might run long — `proxmox_job_status` tracks those properly because the job records its pid.
+A foreground command that hits its timeout closes the SSH connection, so the remote process may keep running on the target. Use `background: true` for anything that might run long — `proxmox_job_status` tracks those properly because the job records its pid.
 
 Each command opens its own SSH connection; nothing is kept between requests, matching the stateless design of the rest of the server.
 
