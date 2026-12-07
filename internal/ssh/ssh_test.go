@@ -2,9 +2,13 @@ package ssh
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"encoding/binary"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -88,12 +92,16 @@ func TestKnownHostsFailClosed(t *testing.T) {
 	}
 
 	// Pin and read back.
-	if err := RememberHostKey("192.168.1.10", 22, "SHA256:abcdef"); err != nil {
+	if err := RememberHostKey("192.168.1.10", 22, "SHA256:abcdef", gossh.KeyAlgoED25519); err != nil {
 		t.Fatalf("RememberHostKey failed: %v", err)
 	}
 	fp, err = KnownHostKey("192.168.1.10", 22)
 	if err != nil || fp != "SHA256:abcdef" {
 		t.Fatalf("expected pinned fingerprint, got %q err=%v", fp, err)
+	}
+	entry, ok, err := KnownHost("192.168.1.10", 22)
+	if err != nil || !ok || entry.Fingerprint != "SHA256:abcdef" || entry.KeyType != gossh.KeyAlgoED25519 {
+		t.Fatalf("expected pinned entry with keyType, got %+v ok=%v err=%v", entry, ok, err)
 	}
 
 	// Corrupt store fails closed.
@@ -103,21 +111,19 @@ func TestKnownHostsFailClosed(t *testing.T) {
 	if _, err := KnownHostKey("192.168.1.10", 22); err == nil {
 		t.Fatal("expected corrupt store to fail closed")
 	}
+
+	// Invalid keyType whitespace fails closed.
+	if err := os.WriteFile(path, []byte(`{"192.168.1.10:22":{"fingerprint":"SHA256:abcdef","keyType":"ssh-ed25519 extra","firstSeenAt":"2026-08-30T00:00:00Z"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := KnownHost("192.168.1.10", 22); err == nil {
+		t.Fatal("expected invalid keyType to fail closed")
+	}
 }
 
-// startTestSSHServer spawns a local in-process SSH server for end-to-end RunCommand tests.
-func startTestSSHServer(t *testing.T, handler func(cmd string, stdin string) (stdout, stderr string, exit int)) (host string, port int, hostFP string, clientKeyPEM string) {
+// startTestSSHServerWithHostKeys spawns a local in-process SSH server with the given host signers.
+func startTestSSHServerWithHostKeys(t *testing.T, hostSigners []gossh.Signer, handler func(cmd string, stdin string) (stdout, stderr string, exit int)) (host string, port int, clientKeyPEM string) {
 	t.Helper()
-
-	_, hostPriv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hostSigner, err := gossh.NewSignerFromKey(hostPriv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hostFP = HostKeyFingerprint(hostSigner.PublicKey().Marshal())
 
 	_, clientPriv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -141,7 +147,9 @@ func startTestSSHServer(t *testing.T, handler func(cmd string, stdin string) (st
 			return nil, fmt.Errorf("unknown key")
 		},
 	}
-	srvCfg.AddHostKey(hostSigner)
+	for _, hs := range hostSigners {
+		srvCfg.AddHostKey(hs)
+	}
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -201,7 +209,24 @@ func startTestSSHServer(t *testing.T, handler func(cmd string, stdin string) (st
 
 	h, pStr, _ := net.SplitHostPort(ln.Addr().String())
 	p, _ := strconv.Atoi(pStr)
-	return h, p, hostFP, clientKeyPEM
+	return h, p, clientKeyPEM
+}
+
+// startTestSSHServer spawns a local in-process SSH server for end-to-end RunCommand tests.
+func startTestSSHServer(t *testing.T, handler func(cmd string, stdin string) (stdout, stderr string, exit int)) (host string, port int, hostFP string, clientKeyPEM string) {
+	t.Helper()
+
+	_, hostPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostSigner, err := gossh.NewSignerFromKey(hostPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostFP = HostKeyFingerprint(hostSigner.PublicKey().Marshal())
+	host, port, clientKeyPEM = startTestSSHServerWithHostKeys(t, []gossh.Signer{hostSigner}, handler)
+	return host, port, hostFP, clientKeyPEM
 }
 
 func TestRunCommandEndToEnd(t *testing.T) {
@@ -271,4 +296,190 @@ func TestRunCommandEndToEnd(t *testing.T) {
 	if !res.IsFailure() || res.Failure.Error.Type != ErrHostKeyStoreFailed {
 		t.Fatalf("expected ssh_host_key_store_failed, got %+v", res)
 	}
+}
+
+func TestHostKeyAlgorithmNegotiation(t *testing.T) {
+	t.Setenv("MCP_LOG_LEVEL", "silent")
+	t.Setenv("PROXMOX_SSH_KEY_PATH", "")
+	t.Setenv("PROXMOX_SSH_PASSWORD", "")
+
+	// Generate ECDSA, RSA, and ED25519 host keys; register ECDSA and RSA before ED25519
+	// so golang.org/x/crypto/ssh's default HostKeyAlgorithms would negotiate ECDSA.
+	ecdsaPriv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecdsaSigner, err := gossh.NewSignerFromKey(ecdsaPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecdsaFP := HostKeyFingerprint(ecdsaSigner.PublicKey().Marshal())
+
+	rsaPriv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaSigner, err := gossh.NewSignerFromKey(rsaPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaFP := HostKeyFingerprint(rsaSigner.PublicKey().Marshal())
+
+	_, edPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edSigner, err := gossh.NewSignerFromKey(edPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edFP := HostKeyFingerprint(edSigner.PublicKey().Marshal())
+
+	host, port, keyPEM := startTestSSHServerWithHostKeys(
+		t,
+		[]gossh.Signer{ecdsaSigner, rsaSigner, edSigner},
+		func(cmd, _ string) (string, string, int) {
+			return "ok:" + cmd, "", 0
+		},
+	)
+	t.Setenv("PROXMOX_SSH_KEY", keyPEM)
+
+	cfg := Config{Host: host, Port: port, User: "root", TimeoutMs: 5000, MaxOutputChars: 1000, ContainerShell: "/bin/sh"}
+	hostKey := HostKeyFor(host, port)
+
+	t.Run("legacy known-hosts without keyType matches ED25519 and backfills keyType", func(t *testing.T) {
+		khPath := filepath.Join(t.TempDir(), "known-hosts.json")
+		t.Setenv("PROXMOX_SSH_KNOWN_HOSTS_PATH", khPath)
+
+		legacyFirstSeen := "2026-08-30T12:00:00Z"
+		legacy := map[string]map[string]string{
+			hostKey: {
+				"fingerprint": edFP,
+				"firstSeenAt": legacyFirstSeen,
+			},
+		}
+		raw, _ := json.Marshal(legacy)
+		if err := os.WriteFile(khPath, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		res := RunCommand(context.Background(), cfg, "pct list", ExecOptions{})
+		if res.IsFailure() || !res.Success.OK || res.Success.Stdout != "ok:pct list" {
+			t.Fatalf("expected legacy ED25519 pin to connect, got %+v", res)
+		}
+
+		entry, ok, err := KnownHost(host, port)
+		if err != nil || !ok {
+			t.Fatalf("expected known host entry, got ok=%v err=%v", ok, err)
+		}
+		if entry.Fingerprint != edFP || entry.FirstSeenAt != legacyFirstSeen || entry.KeyType != gossh.KeyAlgoED25519 {
+			t.Fatalf("unexpected backfilled entry: %+v", entry)
+		}
+
+		// Subsequent connection uses the pinned keyType directly.
+		res = RunCommand(context.Background(), cfg, "second", ExecOptions{})
+		if res.IsFailure() || !res.Success.OK || res.Success.Stdout != "ok:second" {
+			t.Fatalf("expected second connection with pinned keyType to succeed, got %+v", res)
+		}
+	})
+
+	t.Run("mismatched fingerprint fails with ssh_host_key_mismatch and preserves store", func(t *testing.T) {
+		khPath := filepath.Join(t.TempDir(), "known-hosts.json")
+		t.Setenv("PROXMOX_SSH_KNOWN_HOSTS_PATH", khPath)
+
+		wrongFP := "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+		orig := map[string]KnownHostEntry{
+			hostKey: {
+				Fingerprint: wrongFP,
+				FirstSeenAt: "2026-08-30T12:00:00Z",
+			},
+		}
+		raw, _ := json.Marshal(orig)
+		if err := os.WriteFile(khPath, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		res := RunCommand(context.Background(), cfg, "pct list", ExecOptions{})
+		if !res.IsFailure() || res.Failure.Error.Type != ErrHostKeyMismatch {
+			t.Fatalf("expected ssh_host_key_mismatch, got %+v", res)
+		}
+
+		entry, ok, err := KnownHost(host, port)
+		if err != nil || !ok || entry.Fingerprint != wrongFP || entry.KeyType != "" {
+			t.Fatalf("expected store unchanged after mismatch, got %+v ok=%v err=%v", entry, ok, err)
+		}
+	})
+
+	t.Run("pinned ECDSA keyType negotiates ECDSA even when ED25519 is offered", func(t *testing.T) {
+		khPath := filepath.Join(t.TempDir(), "known-hosts.json")
+		t.Setenv("PROXMOX_SSH_KNOWN_HOSTS_PATH", khPath)
+
+		if err := RememberHostKey(host, port, ecdsaFP, gossh.KeyAlgoECDSA256); err != nil {
+			t.Fatal(err)
+		}
+		res := RunCommand(context.Background(), cfg, "ecdsa-check", ExecOptions{})
+		if res.IsFailure() || !res.Success.OK || res.Success.Stdout != "ok:ecdsa-check" {
+			t.Fatalf("expected pinned ECDSA connection to succeed, got %+v", res)
+		}
+	})
+
+	t.Run("pinned RSA keyType negotiates RSA even when ED25519 and ECDSA are offered", func(t *testing.T) {
+		khPath := filepath.Join(t.TempDir(), "known-hosts.json")
+		t.Setenv("PROXMOX_SSH_KNOWN_HOSTS_PATH", khPath)
+
+		if err := RememberHostKey(host, port, rsaFP, gossh.KeyAlgoRSA); err != nil {
+			t.Fatal(err)
+		}
+		res := RunCommand(context.Background(), cfg, "rsa-check", ExecOptions{})
+		if res.IsFailure() || !res.Success.OK || res.Success.Stdout != "ok:rsa-check" {
+			t.Fatalf("expected pinned RSA connection to succeed, got %+v", res)
+		}
+	})
+
+	t.Run("pinned ED25519 refuses ECDSA-only server without falling back", func(t *testing.T) {
+		ecdsaOnlyHost, ecdsaOnlyPort, ecdsaOnlyKeyPEM := startTestSSHServerWithHostKeys(
+			t,
+			[]gossh.Signer{ecdsaSigner},
+			func(cmd, _ string) (string, string, int) {
+				return "ok:" + cmd, "", 0
+			},
+		)
+		t.Setenv("PROXMOX_SSH_KEY", ecdsaOnlyKeyPEM)
+
+		khPath := filepath.Join(t.TempDir(), "known-hosts.json")
+		t.Setenv("PROXMOX_SSH_KNOWN_HOSTS_PATH", khPath)
+
+		if err := RememberHostKey(ecdsaOnlyHost, ecdsaOnlyPort, edFP, gossh.KeyAlgoED25519); err != nil {
+			t.Fatal(err)
+		}
+		ecdsaCfg := Config{Host: ecdsaOnlyHost, Port: ecdsaOnlyPort, User: "root", TimeoutMs: 5000, MaxOutputChars: 1000, ContainerShell: "/bin/sh"}
+		res := RunCommand(context.Background(), ecdsaCfg, "pct list", ExecOptions{})
+		if !res.IsFailure() || res.Failure.Error.Type != ErrHostKeyMismatch {
+			t.Fatalf("expected ssh_host_key_mismatch when server lacks pinned keyType, got %+v", res)
+		}
+
+		entry, ok, err := KnownHost(ecdsaOnlyHost, ecdsaOnlyPort)
+		if err != nil || !ok || entry.Fingerprint != edFP || entry.KeyType != gossh.KeyAlgoED25519 {
+			t.Fatalf("expected pinned ED25519 entry preserved, got %+v ok=%v err=%v", entry, ok, err)
+		}
+	})
+
+	t.Run("fresh TOFU prefers ED25519 and persists keyType", func(t *testing.T) {
+		t.Setenv("PROXMOX_SSH_KEY", keyPEM)
+		khPath := filepath.Join(t.TempDir(), "known-hosts.json")
+		t.Setenv("PROXMOX_SSH_KNOWN_HOSTS_PATH", khPath)
+
+		res := RunCommand(context.Background(), cfg, "tofu", ExecOptions{})
+		if res.IsFailure() || !res.Success.OK || res.Success.Stdout != "ok:tofu" {
+			t.Fatalf("expected fresh TOFU connection to succeed, got %+v", res)
+		}
+
+		entry, ok, err := KnownHost(host, port)
+		if err != nil || !ok {
+			t.Fatalf("expected persisted TOFU entry, got ok=%v err=%v", ok, err)
+		}
+		if entry.Fingerprint != edFP || entry.KeyType != gossh.KeyAlgoED25519 {
+			t.Fatalf("expected ED25519 fingerprint and keyType, got %+v", entry)
+		}
+	})
 }

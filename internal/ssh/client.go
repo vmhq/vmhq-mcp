@@ -216,6 +216,37 @@ func RunCommand(ctx context.Context, cfg Config, command string, opts ExecOption
 	return result
 }
 
+// preferredHostKeyAlgorithms prefers Ed25519 first (matching OpenSSH and the legacy
+// ssh2 client) instead of golang.org/x/crypto/ssh's default order, which negotiates
+// ECDSA and RSA ahead of Ed25519 and causes host-key mismatches against Ed25519 pins.
+var preferredHostKeyAlgorithms = []string{
+	gossh.KeyAlgoED25519,
+	gossh.KeyAlgoECDSA256,
+	gossh.KeyAlgoECDSA384,
+	gossh.KeyAlgoECDSA521,
+	gossh.KeyAlgoRSASHA512,
+	gossh.KeyAlgoRSASHA256,
+	gossh.KeyAlgoRSA,
+}
+
+// hostKeyAlgorithmsForType returns the SSH host-key algorithms to offer for a pinned
+// key type, or preferredHostKeyAlgorithms when no key type was recorded yet (legacy
+// known-hosts entries without keyType, first-use TOFU, or explicit HostFingerprint).
+func hostKeyAlgorithmsForType(keyType string) []string {
+	switch keyType {
+	case "":
+		out := make([]string, len(preferredHostKeyAlgorithms))
+		copy(out, preferredHostKeyAlgorithms)
+		return out
+	case gossh.KeyAlgoRSA:
+		// PublicKey.Type() for RSA keys is always "ssh-rsa", while modern OpenSSH
+		// servers negotiate rsa-sha2-512 or rsa-sha2-256 for the same RSA key blob.
+		return []string{gossh.KeyAlgoRSASHA512, gossh.KeyAlgoRSASHA256, gossh.KeyAlgoRSA}
+	default:
+		return []string{keyType}
+	}
+}
+
 func executeSSH(
 	ctx context.Context,
 	cfg Config,
@@ -228,10 +259,29 @@ func executeSSH(
 	startedAt time.Time,
 ) ExecResult {
 	var (
+		pinnedEntry         KnownHostEntry
+		hasPinnedEntry      bool
+		hostKeyAlgos        []string
 		actualFingerprint   string
 		expectedFingerprint string
 		hostStoreFailed     bool
 	)
+
+	if cfg.HostFingerprint != "" {
+		hostKeyAlgos = hostKeyAlgorithmsForType("")
+	} else {
+		entry, ok, err := KnownHost(cfg.Host, cfg.Port)
+		if err != nil {
+			logger.Log(logger.LevelError, "ssh_host_key_store_failed", map[string]any{
+				"host":  cfg.Host,
+				"error": err.Error(),
+			})
+			return MakeError(ErrHostKeyStoreFailed, "Cannot verify or persist the SSH host key. Check PROXMOX_SSH_KNOWN_HOSTS_PATH before retrying.", false)
+		}
+		pinnedEntry = entry
+		hasPinnedEntry = ok
+		hostKeyAlgos = hostKeyAlgorithmsForType(entry.KeyType)
+	}
 
 	hostKeyCallback := func(_ string, _ net.Addr, key gossh.PublicKey) error {
 		actualFingerprint = HostKeyFingerprint(key.Marshal())
@@ -243,7 +293,7 @@ func executeSSH(
 			return errHostKeyMismatch
 		}
 
-		pinned, err := KnownHostKey(cfg.Host, cfg.Port)
+		entry, ok, err := KnownHost(cfg.Host, cfg.Port)
 		if err != nil {
 			hostStoreFailed = true
 			logger.Log(logger.LevelError, "ssh_host_key_store_failed", map[string]any{
@@ -252,8 +302,8 @@ func executeSSH(
 			})
 			return errHostStoreFailed
 		}
-		if pinned == "" {
-			if err := RememberHostKey(cfg.Host, cfg.Port, actualFingerprint); err != nil {
+		if !ok {
+			if err := RememberHostKey(cfg.Host, cfg.Port, actualFingerprint, key.Type()); err != nil {
 				hostStoreFailed = true
 				logger.Log(logger.LevelError, "ssh_host_key_store_failed", map[string]any{
 					"host":  cfg.Host,
@@ -263,9 +313,19 @@ func executeSSH(
 			}
 			return nil
 		}
-		expectedFingerprint = pinned
-		if actualFingerprint != pinned {
+		expectedFingerprint = entry.Fingerprint
+		if actualFingerprint != entry.Fingerprint {
 			return errHostKeyMismatch
+		}
+		if entry.KeyType == "" && key.Type() != "" {
+			if err := backfillHostKeyType(cfg.Host, cfg.Port, entry.Fingerprint, key.Type()); err != nil {
+				logger.Log(logger.LevelError, "ssh_host_key_type_backfill_failed", map[string]any{
+					"host":    cfg.Host,
+					"port":    cfg.Port,
+					"keyType": key.Type(),
+					"error":   err.Error(),
+				})
+			}
 		}
 		return nil
 	}
@@ -276,10 +336,11 @@ func executeSSH(
 	}
 
 	clientCfg := &gossh.ClientConfig{
-		User:            cfg.User,
-		Auth:            authMethods,
-		HostKeyCallback: hostKeyCallback,
-		Timeout:         readyTimeout,
+		User:              cfg.User,
+		Auth:              authMethods,
+		HostKeyCallback:   hostKeyCallback,
+		HostKeyAlgorithms: hostKeyAlgos,
+		Timeout:           readyTimeout,
 	}
 
 	execCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
@@ -316,6 +377,15 @@ func executeSSH(
 				ErrHostKeyMismatch,
 				fmt.Sprintf("Host key for %s is %s, but %s was pinned on the first connection. Refusing to connect. If the node's key changed for a reason you know about, remove its entry from PROXMOX_SSH_KNOWN_HOSTS_PATH (default ./data/proxmox-known-hosts.json) so it can be pinned again.",
 					cfg.Host, actualFingerprint, expectedFingerprint),
+				false,
+			)
+		}
+		var algoErr *gossh.AlgorithmNegotiationError
+		if hasPinnedEntry && pinnedEntry.KeyType != "" && errors.As(err, &algoErr) && algoErr.What == "host key" {
+			return MakeError(
+				ErrHostKeyMismatch,
+				fmt.Sprintf("Host %s does not offer pinned host key type %s (%s); server offered %v. Refusing to connect. If the node's key changed for a reason you know about, remove its entry from PROXMOX_SSH_KNOWN_HOSTS_PATH (default ./data/proxmox-known-hosts.json) so it can be pinned again.",
+					cfg.Host, pinnedEntry.KeyType, pinnedEntry.Fingerprint, algoErr.RequestedAlgorithms),
 				false,
 			)
 		}

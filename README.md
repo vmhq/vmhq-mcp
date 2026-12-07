@@ -258,42 +258,6 @@ MINIFLUX_AUTH_MODE=x-auth-token
 # MCP_TRUSTED_IP_HEADER=x-forwarded-for
 ```
 
-## Codex configuration
-
-Remote configuration example:
-
-```toml
-[mcp_servers.vmhq]
-url = "https://mcp.example.com/mcp/read"
-bearer_token_env_var = "VMHQ_MCP_ACCESS_TOKEN"
-```
-
-The value of `VMHQ_MCP_ACCESS_TOKEN` must match `MCP_ACCESS_TOKEN` on the server. The static token opens `/mcp/read` by default; pointing Codex at `/mcp` needs `MCP_STATIC_TOKEN_TIER=admin`. `MCP_PUBLIC_URL` is optional for running the server, but it documents and exposes the public URL that MCP clients should use, visible at `/health`.
-
-### Personal Codex marketplace
-
-This repo includes a personal Codex marketplace at `.agents/plugins/marketplace.json` and a wrapper plugin at `plugins/vmhq-mcp/`.
-
-To install from this checkout:
-
-```bash
-codex plugin marketplace add /Users/vicentem/Github/vmhq-mcp
-```
-
-To install from GitHub:
-
-```bash
-codex plugin marketplace add vmhq/vmhq-mcp --ref main
-```
-
-In the Codex UI, use:
-
-- Source: `vmhq/vmhq-mcp`
-- Git ref: `main`
-- Sparse paths: leave empty
-
-The plugin registers the remote MCP at `https://mcp.vmhq.cl/mcp` and reads the bearer token from `VMHQ_MCP_API_KEY`. No secrets are stored in the repo.
-
 ## Claude configuration
 
 In Claude, add a custom connector pointing to:
