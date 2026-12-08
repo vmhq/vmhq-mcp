@@ -248,3 +248,87 @@ func TestStatusPingAndProxmoxTools(t *testing.T) {
 		t.Fatal("expected invalid jobId rejection")
 	}
 }
+
+func TestFormatResponseTextDoesNotEscapeHTML(t *testing.T) {
+	payload := map[string]any{"content": "<p>Tom & Jerry</p>"}
+	for _, maxLength := range []int{0, 30} {
+		out := formatResponseText(payload, maxLength)
+		if strings.Contains(out, "\\"+"u003c") || strings.Contains(out, "\\"+"u0026") || !strings.Contains(out, "<p>") {
+			t.Fatalf("maxLength=%d: HTML was escaped: %s", maxLength, out)
+		}
+	}
+	if got := formatResponseText(payload, 0); got != "{\n  \"content\": \"<p>Tom & Jerry</p>\"\n}" {
+		t.Fatalf("unexpected pretty output: %q", got)
+	}
+}
+
+func TestRequestArgumentValidation(t *testing.T) {
+	t.Setenv("MCP_LOG_LEVEL", "silent")
+	calls := 0
+	transport := rtFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Content-Type", "application/json")
+		_, _ = rec.WriteString(`{"ok":true}`)
+		return rec.Result(), nil
+	})
+	svc := services.ServiceDefinition{
+		ID: services.ServiceSearXNG, Title: "SearXNG", BaseURL: "http://searxng.local",
+		Auth: services.ServiceAuth{Type: services.AuthNone}, DefaultPathPrefix: "/",
+	}
+	srv := NewServer(ServerOptions{Services: []services.ServiceDefinition{svc}, Tier: endpoints.TierAdmin, HTTPTransport: transport})
+
+	bad := []map[string]any{
+		{"path": "/search", "query": map[string]any{"q": nil}},
+		{"path": "/search", "query": map[string]any{"q": map[string]any{"a": 1}}},
+		{"path": "/search", "query": map[string]any{"q": []any{"a", map[string]any{}}}},
+		{"path": "/search", "query": "q=1"},
+		{"path": "/search", "headers": map[string]any{"X-Num": 1}},
+		{"path": "/search", "fields": []any{"a", 2}},
+		{"path": "/search", "maxLength": "100"},
+	}
+	for _, args := range bad {
+		res, _ := srv.CallTool(context.Background(), RequestContext{}, "searxng_request", args)
+		if !res.IsError || !strings.Contains(res.Content[0].Text, "invalid_request") {
+			t.Fatalf("expected invalid_request for %+v, got %+v", args, res)
+		}
+	}
+	if calls != 0 {
+		t.Fatalf("invalid arguments reached upstream %d times", calls)
+	}
+
+	ok, _ := srv.CallTool(context.Background(), RequestContext{}, "searxng_request", map[string]any{
+		"path": "/search", "query": map[string]any{"q": "go", "page": float64(2), "safe": true, "cat": []any{"it", float64(1)}},
+	})
+	if ok.IsError || calls != 1 {
+		t.Fatalf("expected valid request to succeed: %+v", ok)
+	}
+}
+
+func TestExecRejectsEmptyCommand(t *testing.T) {
+	t.Setenv("MCP_LOG_LEVEL", "silent")
+	sshCfg := &ssh.Config{Host: "192.168.3.10", Port: 22, User: "root", ContainerShell: "/bin/sh", JobDir: "/var/log/vmhq-mcp", AllowedVMIDs: []int{101}}
+	ran := 0
+	mockSSH := func(_ context.Context, cfg ssh.Config, command string, opts ssh.ExecOptions) ssh.ExecResult {
+		ran++
+		zero := 0
+		return ssh.ExecResult{Success: &ssh.ExecSuccess{OK: true, ExitCode: &zero}}
+	}
+	srv := NewServer(ServerOptions{ProxmoxSSH: sshCfg, Tier: endpoints.TierAdmin, SSHRunner: mockSSH})
+	for _, call := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"proxmox_node_exec", map[string]any{"command": "  "}},
+		{"proxmox_node_exec", map[string]any{}},
+		{"proxmox_lxc_exec", map[string]any{"vmid": 101, "command": ""}},
+	} {
+		res, _ := srv.CallTool(context.Background(), RequestContext{}, call.tool, call.args)
+		if !res.IsError || !strings.Contains(res.Content[0].Text, "command is required") {
+			t.Fatalf("expected empty command rejection for %+v, got %+v", call, res)
+		}
+	}
+	if ran != 0 {
+		t.Fatalf("empty command reached SSH %d times", ran)
+	}
+}

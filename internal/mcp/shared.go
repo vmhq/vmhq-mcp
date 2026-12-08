@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"unicode/utf8"
@@ -44,12 +45,12 @@ func formatResponseText(payload any, maxLength int) string {
 		threshold = maxLength
 	}
 
-	prettyBytes, err := json.MarshalIndent(payload, "", "  ")
+	prettyBytes, err := marshalNoEscape(payload, "  ")
 	if err == nil && utf8.RuneCount(prettyBytes) <= threshold {
 		return string(prettyBytes)
 	}
 
-	compactBytes, err := json.Marshal(payload)
+	compactBytes, err := marshalNoEscape(payload, "")
 	if err != nil {
 		return fmt.Sprintf(`{"error":%q}`, err.Error())
 	}
@@ -61,6 +62,22 @@ func formatResponseText(payload any, maxLength int) string {
 		}
 	}
 	return compact
+}
+
+// marshalNoEscape encodes payload like JSON.stringify: without escaping <, >
+// and & (json.Marshal turns them into \u003c etc., inflating HTML-heavy
+// upstream content) and without the trailing newline json.Encoder appends.
+func marshalNoEscape(payload any, indent string) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if indent != "" {
+		enc.SetIndent("", indent)
+	}
+	if err := enc.Encode(payload); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
 // TextResult formats payload as a normal MCP text ToolResult.

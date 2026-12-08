@@ -423,3 +423,25 @@ func TestSessionsListAndRevokeAndSubjectAllowlist(t *testing.T) {
 		t.Fatalf("expected sub-v revoked, revoked=%d", revoked)
 	}
 }
+
+func TestParseFormOrJSONIsLenient(t *testing.T) {
+	body := "grant_type=authorization_code&code=abc%2Fdef&bad=%zz%4&note=a+b%20c&code=second&x;y=1"
+	req := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	got, err := ParseFormOrJSON(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"grant_type": "authorization_code",
+		"code":       "abc/def",
+		"bad":        "%zz%4",
+		"note":       "a b c",
+		"x;y":        "1",
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s: got %q, want %q", k, got[k], v)
+		}
+	}
+}

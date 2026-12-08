@@ -583,7 +583,12 @@ func CallService(ctx context.Context, service ServiceDefinition, input RequestIn
 		reqPath += "?" + targetURL.RawQuery
 	}
 
-	statusText := http.StatusText(resp.StatusCode)
+	// Prefer the upstream reason phrase (as fetch's response.statusText did);
+	// resp.Status is "<code> <reason>".
+	statusText := strings.TrimSpace(strings.TrimPrefix(resp.Status, strconv.Itoa(resp.StatusCode)))
+	if resp.Status == "" {
+		statusText = http.StatusText(resp.StatusCode)
+	}
 	result := CallResult{
 		Service: service.ID,
 		Request: &CallRequestInfo{

@@ -181,14 +181,52 @@ func ParseFormOrJSON(req *http.Request) (map[string]string, error) {
 		}
 		return out, nil
 	}
-	form, err := url.ParseQuery(text)
-	if err != nil {
-		return out, nil
-	}
-	for k, vals := range form {
-		if len(vals) > 0 {
-			out[k] = vals[0]
+	for _, pair := range strings.Split(text, "&") {
+		if pair == "" {
+			continue
+		}
+		rawKey, rawVal, _ := strings.Cut(pair, "=")
+		key := lenientFormUnescape(rawKey)
+		if _, seen := out[key]; !seen {
+			out[key] = lenientFormUnescape(rawVal)
 		}
 	}
 	return out, nil
+}
+
+// lenientFormUnescape decodes one x-www-form-urlencoded component like
+// URLSearchParams: '+' becomes a space and malformed %-sequences are kept
+// literally instead of failing the whole body (url.ParseQuery drops the pair
+// and also rejects ';').
+func lenientFormUnescape(s string) string {
+	s = strings.ReplaceAll(s, "+", " ")
+	if !strings.Contains(s, "%") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) && isHexDigit(s[i+1]) && isHexDigit(s[i+2]) {
+			b.WriteByte(unhexDigit(s[i+1])<<4 | unhexDigit(s[i+2]))
+			i += 2
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func isHexDigit(c byte) bool {
+	return ('0' <= c && c <= '9') || ('a' <= c && c <= 'f') || ('A' <= c && c <= 'F')
+}
+
+func unhexDigit(c byte) byte {
+	switch {
+	case '0' <= c && c <= '9':
+		return c - '0'
+	case 'a' <= c && c <= 'f':
+		return c - 'a' + 10
+	default:
+		return c - 'A' + 10
+	}
 }

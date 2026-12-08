@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -200,3 +201,25 @@ func TestCallServiceHeadersRedirectsAndProjection(t *testing.T) {
 		t.Fatalf("expected read-tier redirect block, got %+v", res)
 	}
 }
+
+func TestCallServiceKeepsUpstreamStatusText(t *testing.T) {
+	t.Setenv("MCP_LOG_LEVEL", "silent")
+	transport := statusRT(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: 418,
+			Status:     "418 Custom Reason",
+			Header:     http.Header{"Content-Type": []string{"text/plain"}},
+			Body:       io.NopCloser(strings.NewReader("x")),
+			Request:    r,
+		}, nil
+	})
+	svc := ServiceDefinition{ID: ServiceSearXNG, Title: "SearXNG", BaseURL: "http://searxng.local", Auth: ServiceAuth{Type: AuthNone}}
+	res := CallService(context.Background(), svc, RequestInput{Method: MethodGET, Path: "/"}, CallOptions{Transport: transport})
+	if res.Response == nil || res.Response.StatusText != "Custom Reason" {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+}
+
+type statusRT func(*http.Request) (*http.Response, error)
+
+func (f statusRT) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

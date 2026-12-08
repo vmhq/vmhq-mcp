@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -155,6 +156,84 @@ func stringSliceArg(args map[string]any, key string) []string {
 		}
 	}
 	return out
+}
+
+func isScalarQueryValue(v any) bool {
+	switch v.(type) {
+	case string, bool, float64, int, int64:
+		return true
+	}
+	return false
+}
+
+// validateRequestArgs enforces the argument shapes the JSON schemas advertise
+// (and the TypeScript zod schemas used to reject), so malformed values are
+// refused instead of being stringified as "<nil>" or "map[...]" or silently
+// dropped.
+func validateRequestArgs(args map[string]any, withPathParams bool) error {
+	if v, ok := args["query"]; ok && v != nil {
+		m, isMap := v.(map[string]any)
+		if !isMap {
+			return errors.New("query must be an object.")
+		}
+		for name, val := range m {
+			if isScalarQueryValue(val) {
+				continue
+			}
+			arr, isArr := val.([]any)
+			if !isArr {
+				return fmt.Errorf("query.%s must be a string, number, boolean or an array of them.", name)
+			}
+			for _, item := range arr {
+				if !isScalarQueryValue(item) {
+					return fmt.Errorf("query.%s must be a string, number, boolean or an array of them.", name)
+				}
+			}
+		}
+	}
+	if v, ok := args["headers"]; ok && v != nil {
+		m, isMap := v.(map[string]any)
+		if !isMap {
+			return errors.New("headers must be an object.")
+		}
+		for name, val := range m {
+			if _, isStr := val.(string); !isStr {
+				return fmt.Errorf("headers.%s must be a string.", name)
+			}
+		}
+	}
+	if v, ok := args["fields"]; ok && v != nil {
+		arr, isArr := v.([]any)
+		if !isArr {
+			return errors.New("fields must be an array of strings.")
+		}
+		for _, item := range arr {
+			if _, isStr := item.(string); !isStr {
+				return errors.New("fields must be an array of strings.")
+			}
+		}
+	}
+	if v, ok := args["maxLength"]; ok && v != nil {
+		if _, isNum := numberArg(args, "maxLength"); !isNum {
+			return errors.New("maxLength must be a number.")
+		}
+	}
+	if withPathParams {
+		if v, ok := args["pathParams"]; ok && v != nil {
+			m, isMap := v.(map[string]any)
+			if !isMap {
+				return errors.New("pathParams must be an object.")
+			}
+			for name, val := range m {
+				switch val.(type) {
+				case string, float64, int, int64:
+				default:
+					return fmt.Errorf("pathParams.%s must be a string or number.", name)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func objectSchema(props map[string]any, required ...string) map[string]any {
@@ -662,6 +741,17 @@ func (s *Server) registerServiceTools(svc services.ServiceDefinition) {
 				return ReadTierRefusal(fmt.Sprintf("%s %s", ep.Method, ep.OperationID))
 			}
 
+			if err := validateRequestArgs(args, true); err != nil {
+				return ErrorResult(map[string]any{
+					"error": map[string]any{
+						"type":      "invalid_request",
+						"service":   svc.ID,
+						"message":   err.Error(),
+						"retryable": false,
+					},
+				}, 0)
+			}
+
 			path, err := services.InterpolatePath(ep.Path, mapArg(args, "pathParams"))
 			if err != nil {
 				return ErrorResult(map[string]any{
@@ -734,6 +824,16 @@ func (s *Server) registerServiceTools(svc services.ServiceDefinition) {
 						"type":      "invalid_request",
 						"service":   svc.ID,
 						"message":   "path is required.",
+						"retryable": false,
+					},
+				}, 0)
+			}
+			if err := validateRequestArgs(args, false); err != nil {
+				return ErrorResult(map[string]any{
+					"error": map[string]any{
+						"type":      "invalid_request",
+						"service":   svc.ID,
+						"message":   err.Error(),
 						"retryable": false,
 					},
 				}, 0)
@@ -905,6 +1005,11 @@ func (s *Server) registerProxmoxSSHTools() {
 				}
 				command, _ := stringArg(args, "command")
 				shell, _ := stringArg(args, "shell")
+				if strings.TrimSpace(command) == "" {
+					return ErrorResult(map[string]any{
+						"error": map[string]any{"type": "invalid_request", "service": "proxmox_ssh", "message": "command is required.", "retryable": false},
+					}, 0)
+				}
 				stdin, hasStdin := stringArg(args, "stdin")
 				timeoutMs, _ := numberArg(args, "timeoutMs")
 				maxLength, _ := numberArg(args, "maxLength")
@@ -958,6 +1063,11 @@ func (s *Server) registerProxmoxSSHTools() {
 			func(ctx context.Context, reqCtx RequestContext, args map[string]any) ToolResult {
 				command, _ := stringArg(args, "command")
 				stdin, hasStdin := stringArg(args, "stdin")
+				if strings.TrimSpace(command) == "" {
+					return ErrorResult(map[string]any{
+						"error": map[string]any{"type": "invalid_request", "service": "proxmox_ssh", "message": "command is required.", "retryable": false},
+					}, 0)
+				}
 				timeoutMs, _ := numberArg(args, "timeoutMs")
 				maxLength, _ := numberArg(args, "maxLength")
 				background, _ := boolArg(args, "background")
