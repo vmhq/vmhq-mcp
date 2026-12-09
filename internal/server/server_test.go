@@ -138,6 +138,9 @@ func TestCORSAndOpenAPIAndDocs(t *testing.T) {
 	if rec.Code != http.StatusNoContent || rec.Header().Get("Access-Control-Allow-Origin") != "" {
 		t.Fatalf("unexpected /mcp OPTIONS: %d origin=%q", rec.Code, rec.Header().Get("Access-Control-Allow-Origin"))
 	}
+	if allow := rec.Header().Get("Access-Control-Allow-Headers"); !strings.Contains(allow, "Mcp-Method") || !strings.Contains(allow, "Mcp-Name") {
+		t.Fatalf("/mcp preflight must allow the MCP request metadata headers, got %q", allow)
+	}
 
 	// Read-only static token denied on /openapi.json and /docs.
 	hReadStatic := newTestServer(t, newTestConfig(func(c *config.AppConfig) { c.StaticTokenTier = endpoints.StaticTierRead }), nil)
@@ -260,6 +263,20 @@ func TestTierAccessAdminPinningAuthFailureRateLimitAndMCPFlow(t *testing.T) {
 	listRec := sendMCP("/mcp", tokPinned, "mcp.example.com", `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`, "10.0.0.9")
 	if listRec.Code != 200 || !strings.Contains(listRec.Body.String(), `"vmhq_sessions"`) || !strings.Contains(listRec.Body.String(), `"searxng_operation"`) {
 		t.Fatalf("unexpected tools/list: %d %s", listRec.Code, listRec.Body.String())
+	}
+	// Modern (2026-07-28) stateless request through the full router.
+	modernReq := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":7,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`))
+	modernReq.Host = "mcp.example.com"
+	modernReq.RemoteAddr = "10.0.0.9"
+	modernReq.Header.Set("Authorization", "Bearer "+tokPinned)
+	modernReq.Header.Set("Content-Type", "application/json")
+	modernReq.Header.Set("Accept", "application/json, text/event-stream")
+	modernReq.Header.Set("MCP-Protocol-Version", "2026-07-28")
+	modernReq.Header.Set("Mcp-Method", "tools/list")
+	modernRec := httptest.NewRecorder()
+	h.ServeHTTP(modernRec, modernReq)
+	if modernRec.Code != 200 || !strings.Contains(modernRec.Body.String(), `"resultType":"complete"`) || !strings.Contains(modernRec.Body.String(), `"vmhq_sessions"`) {
+		t.Fatalf("unexpected modern tools/list: %d %s", modernRec.Code, modernRec.Body.String())
 	}
 	callRec := sendMCP("/mcp/read", testStaticToken, "mcp.example.com", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"vmhq_status","arguments":{}}}`, "10.0.0.9")
 	if callRec.Code != 200 || !strings.Contains(callRec.Body.String(), `\"tier\": \"read\"`) {

@@ -23,6 +23,9 @@ type Config struct {
 	PublicURL string
 	IconURL   string
 	PocketID  *PocketIDConfig
+	// DisableCIMD turns off Client ID Metadata Document client_ids
+	// (MCP_OAUTH_CIMD=false). Dynamic client registration keeps working.
+	DisableCIMD bool
 }
 
 // CORSHeaders are emitted on OAuth discovery and token/registration responses.

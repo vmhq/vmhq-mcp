@@ -120,9 +120,10 @@ func writeJSONResponse(w http.ResponseWriter, status int, payload any) {
 // NewHandler constructs the complete HTTP handler for vmhq-mcp.
 func NewHandler(cfg config.AppConfig, opts HandlerOptions) http.Handler {
 	oauthCfg := oauth.Config{
-		PublicURL: cfg.PublicURL,
-		IconURL:   cfg.IconURL,
-		PocketID:  cfg.PocketID,
+		PublicURL:   cfg.PublicURL,
+		IconURL:     cfg.IconURL,
+		PocketID:    cfg.PocketID,
+		DisableCIMD: cfg.OAuthCIMDDisabled,
 	}
 
 	store := opts.OAuthStore
@@ -336,8 +337,8 @@ func NewHandler(cfg config.AppConfig, opts HandlerOptions) http.Handler {
 		}
 
 		if req.Method == http.MethodOptions {
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, MCP-Protocol-Version")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, MCP-Protocol-Version, Mcp-Method, Mcp-Name")
+			w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
 			if cfg.CORSOrigin != "" {
 				w.Header().Set("Access-Control-Allow-Origin", cfg.CORSOrigin)
 			}

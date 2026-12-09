@@ -21,7 +21,7 @@ CI runs `go vet`, `go test -race`, and `go build` before building Docker images:
 
 ## Architecture
 
-The server is a **stateless Go HTTP server** (`net/http`) that wraps personal self-hosted and cloud APIs (Miniflux, Karakeep, SearXNG, Proxmox, AdGuard Home, TelltaleDNS, NextDNS, plus optional Proxmox SSH) behind authenticated MCP endpoints (`/mcp` for admin, `/mcp/read` for read-only).
+The server is a **stateless Go HTTP server** (`net/http`) speaking MCP Streamable HTTP for protocol `2026-07-28` (per-request `_meta` version, no `initialize`) and, on the same endpoints, the legacy handshake revisions `2025-11-25` back to `2024-11-05`. It wraps personal self-hosted and cloud APIs (Miniflux, Karakeep, SearXNG, Proxmox, AdGuard Home, TelltaleDNS, NextDNS, plus optional Proxmox SSH) behind authenticated MCP endpoints (`/mcp` for admin, `/mcp/read` for read-only).
 
 **Primary MCP request flow:**
 
@@ -46,8 +46,8 @@ The HTTP server also exposes `/health`, `/icon.svg`, RFC 9728/8414 OAuth discove
 - `internal/services/` — `types.go`, declarative `registry.go` (`IsPrivateHost`, `FromRegistryEntry`), `catalog.go` (`APICatalogs`), and hardened HTTP upstream client `client.go` (`CallService`, blocked/read-tier headers, manual same-origin redirects max 3 hops, 10 MiB response cap, per-service `InsecureTLS`).
 - `internal/openapi/` — OpenAPI 3.0.3 spec generation and SRI-pinned Swagger UI (`SwaggerUICSP`).
 - `internal/ssh/` — `golang.org/x/crypto/ssh` Proxmox node/LXC execution (`client.go`), shell quoting & redaction (`shell.go`), detached background jobs (`jobs.go`), fail-closed TOFU host-key pinning (`knownhosts.go`), and types (`types.go`).
-- `internal/oauth/` — OAuth 2.1 bridge + PocketID OIDC/JWKS client (`github.com/go-jose/go-jose/v4`): `state.go`, `metadata.go`, `authorize.go`, `tokens.go`, `pocketid.go`, `redirecturi.go`, `adminclients.go`, `sessions.go`, `views.go`, `shared.go`.
-- `internal/mcp/` — Stateless MCP Streamable HTTP JSON-RPC 2.0 server (`server.go`), tool registration (`tools.go`), read-tier endpoint & URL allowlist (`readpolicy.go`), and response helpers (`shared.go`).
+- `internal/oauth/` — OAuth 2.1 bridge + PocketID OIDC/JWKS client (`github.com/go-jose/go-jose/v4`): `state.go`, `metadata.go`, `authorize.go`, `tokens.go`, `pocketid.go`, `redirecturi.go`, `adminclients.go`, `sessions.go`, `views.go`, `shared.go`, and SSRF-guarded Client ID Metadata Document fetching (`cimd.go`).
+- `internal/mcp/` — Stateless MCP Streamable HTTP JSON-RPC 2.0 server (`server.go`), dual-era protocol handling — versions, `_meta`, `Mcp-*` header validation (`protocol.go`), tool registration (`tools.go`), read-tier endpoint & URL allowlist (`readpolicy.go`), and response helpers (`shared.go`).
 - `internal/server/` — Pure HTTP router and middleware (`NewHandler`).
 
 ## Adding a new service

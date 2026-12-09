@@ -14,6 +14,9 @@ type ConsentDetails struct {
 	RedirectURI    string
 	ClientName     string
 	ProviderOrigin string
+	// MetadataHost is the host serving the client's Client ID Metadata
+	// Document, shown so the user can see who vouches for the client name.
+	MetadataHost string
 }
 
 func setCommonFormHeaders(h http.Header, csp string) {
@@ -76,6 +79,14 @@ func RenderAuthorizeConsent(w http.ResponseWriter, transaction string, details C
 	if dest != "" {
 		destHTML = fmt.Sprintf(`<p class="dest">The sign-in will send an access code to <strong>%s</strong>. Stop here if that is not the app you are connecting.</p>`, dest)
 	}
+	if details.MetadataHost != "" {
+		appHTML += fmt.Sprintf(`<p>Client identity published by <strong>%s</strong>.</p>`, html.EscapeString(details.MetadataHost))
+		if isLoopbackRedirect(details.RedirectURI) {
+			// A metadata document cannot stop any local app from claiming a
+			// localhost redirect, so the user is the last check.
+			destHTML += `<p class="dest">This client receives the code on your own computer (localhost). Any app running locally could claim this name; continue only if you just started this connection.</p>`
+		}
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = fmt.Fprintf(w, `<!DOCTYPE html>
 <html lang="en">
@@ -108,8 +119,14 @@ func RenderAuthorizeConsent(w http.ResponseWriter, transaction string, details C
 </html>`, appHTML, destHTML, html.EscapeString(transaction))
 }
 
-// BuildAuthorizationRedirectURL attaches code (and optional state) to the canonical redirect URI.
-func BuildAuthorizationRedirectURL(redirectURI, code, state string) (string, error) {
+func isLoopbackRedirect(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && isLoopbackHostname(strings.ToLower(u.Hostname()))
+}
+
+// BuildAuthorizationRedirectURL attaches code, optional state, and the RFC 9207
+// iss parameter to the canonical redirect URI.
+func BuildAuthorizationRedirectURL(redirectURI, code, state, issuer string) (string, error) {
 	target := CanonicalRedirectURI(redirectURI)
 	u, err := url.Parse(target)
 	if err != nil {
@@ -119,6 +136,9 @@ func BuildAuthorizationRedirectURL(redirectURI, code, state string) (string, err
 	q.Set("code", code)
 	if state != "" {
 		q.Set("state", state)
+	}
+	if issuer != "" {
+		q.Set("iss", issuer)
 	}
 	u.RawQuery = q.Encode()
 	return u.String(), nil

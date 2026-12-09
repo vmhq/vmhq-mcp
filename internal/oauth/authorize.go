@@ -73,6 +73,32 @@ func (s *Store) BeginAuthorize(w http.ResponseWriter, req *http.Request, cfg Con
 		}
 	}
 
+	metadataHost := ""
+	if IsClientIDMetadataURL(clientID) {
+		if cfg.DisableCIMD {
+			logger.Log(logger.LevelError, "oauth_authorize_cimd_disabled", map[string]any{"clientId": clientID})
+			RenderAuthorizeError(w, "This server does not accept URL client IDs (MCP_OAUTH_CIMD=false). Use dynamic client registration instead.")
+			return
+		}
+		md, err := s.cimd.Fetch(req.Context(), clientID)
+		if err != nil {
+			logger.Log(logger.LevelError, "oauth_authorize_cimd_fetch_failed", map[string]any{
+				"clientId": clientID,
+				"error":    err.Error(),
+			})
+			RenderAuthorizeError(w, "Could not load this client's metadata document. Please try again later.")
+			return
+		}
+		if !s.upsertMetadataClient(md) {
+			logger.Log(logger.LevelError, "oauth_register_client_table_full", map[string]any{"clientId": clientID})
+			RenderAuthorizeError(w, "Too many registered clients. Please try again later.")
+			return
+		}
+		if u, err := url.Parse(clientID); err == nil {
+			metadataHost = u.Host
+		}
+	}
+
 	s.mu.RLock()
 	client, exists := s.clients[clientID]
 	var registeredURIs []string
@@ -173,6 +199,7 @@ func (s *Store) BeginAuthorize(w http.ResponseWriter, req *http.Request, cfg Con
 		RedirectURI:    redirectURI,
 		ClientName:     clientName,
 		ProviderOrigin: providerOrigin,
+		MetadataHost:   metadataHost,
 	})
 }
 
@@ -314,7 +341,7 @@ func (s *Store) OAuthCallback(w http.ResponseWriter, req *http.Request, cfg Conf
 	s.saveLocked()
 	s.mu.Unlock()
 
-	redirectURL, err := BuildAuthorizationRedirectURL(pendingCopy.RedirectURI, mcpCode, pendingCopy.State)
+	redirectURL, err := BuildAuthorizationRedirectURL(pendingCopy.RedirectURI, mcpCode, pendingCopy.State, BaseURL(cfg, req))
 	if err != nil {
 		RenderAuthorizeError(w, "The redirect target is not allowed.")
 		return
@@ -326,4 +353,38 @@ func (s *Store) OAuthCallback(w http.ResponseWriter, req *http.Request, cfg Conf
 		"redirectHost": RedirectTargetLabel(redirectURL),
 	})
 	RenderAuthorizeSuccess(w, redirectURL)
+}
+
+// upsertMetadataClient records a Client ID Metadata Document client in the
+// client table, so token exchange, session listing and pruning treat it like
+// any registered client. Its redirect URIs and name are refreshed from the
+// document on every authorization. It reports false when the table is full.
+func (s *Store) upsertMetadataClient(md ClientMetadata) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	issuedAt := s.nowMs() / 1000
+	if existing, ok := s.clients[md.ClientID]; ok {
+		existing.RedirectURIs = md.RedirectURIs
+		existing.ClientName = md.ClientName
+		existing.ClientIDIssuedAt = issuedAt
+		existing.MetadataDocument = true
+		s.saveLocked()
+		return true
+	}
+	if !s.reserveClientSlotLocked(MaxRegisteredClients) {
+		return false
+	}
+	s.clients[md.ClientID] = &RegisteredClient{
+		ClientID:         md.ClientID,
+		ClientIDIssuedAt: issuedAt,
+		RedirectURIs:     md.RedirectURIs,
+		ClientName:       md.ClientName,
+		MetadataDocument: true,
+	}
+	s.saveLocked()
+	logger.Log(logger.LevelInfo, "oauth_cimd_client_recorded", map[string]any{
+		"clientId":         md.ClientID,
+		"redirectUriCount": len(md.RedirectURIs),
+	})
+	return true
 }
