@@ -191,6 +191,89 @@ func TestReadTierCredentialsAndHeaderAllowlist(t *testing.T) {
 	}
 }
 
+func TestNextDNSAuthAndReadTierPolicy(t *testing.T) {
+	t.Setenv("MCP_LOG_LEVEL", "silent")
+	t.Setenv("NEXTDNS_API_KEY", "ndns_real_key")
+
+	type seenReq struct {
+		method string
+		path   string
+		apiKey string
+	}
+	var seen []seenReq
+	transport := rtFunc(func(r *http.Request) (*http.Response, error) {
+		seen = append(seen, seenReq{
+			method: r.Method,
+			path:   r.URL.Path,
+			apiKey: r.Header.Get("X-Api-Key"),
+		})
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Content-Type", "application/json")
+		_, _ = rec.WriteString(`{"data":[]}`)
+		return rec.Result(), nil
+	})
+
+	nextdns := services.ServiceDefinition{
+		ID:                services.ServiceNextDNS,
+		Title:             "NextDNS",
+		BaseURL:           "https://api.nextdns.io",
+		DefaultPathPrefix: "/",
+		PingPath:          "/profiles",
+		Auth:              services.ServiceAuth{Type: services.AuthHeader, TokenEnv: "NEXTDNS_API_KEY", HeaderName: "X-Api-Key"},
+	}
+
+	readSrv := NewServer(ServerOptions{Services: []services.ServiceDefinition{nextdns}, Tier: endpoints.TierRead, HTTPTransport: transport})
+
+	// Allowed read operations succeed and send X-Api-Key from env (spoofed header dropped).
+	for _, call := range []struct {
+		tool string
+		args map[string]any
+		want string
+	}{
+		{"nextdns_operation", map[string]any{"operationId": "list_profiles", "headers": map[string]any{"X-Api-Key": "spoofed"}}, "/profiles"},
+		{"nextdns_operation", map[string]any{"operationId": "analytics_status_series", "pathParams": map[string]any{"profile": "abc123"}}, "/profiles/abc123/analytics/status;series"},
+		{"nextdns_operation", map[string]any{"operationId": "list_logs", "pathParams": map[string]any{"profile": "abc123"}}, "/profiles/abc123/logs"},
+	} {
+		res, ok := readSrv.CallTool(context.Background(), RequestContext{}, call.tool, call.args)
+		if !ok || res.IsError {
+			t.Fatalf("expected %+v to succeed on read tier, got ok=%v res=%+v", call, ok, res)
+		}
+		last := seen[len(seen)-1]
+		if last.path != call.want || last.apiKey != "ndns_real_key" {
+			t.Fatalf("unexpected upstream request: %+v (want path=%s)", last, call.want)
+		}
+	}
+
+	// Mutating operations and uncatalogued SSE stream are blocked on read tier.
+	beforeBlocked := len(seen)
+	for _, call := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"nextdns_operation", map[string]any{"operationId": "add_denylist", "pathParams": map[string]any{"profile": "abc123"}, "body": map[string]any{"id": "ads.example", "active": true}}},
+		{"nextdns_operation", map[string]any{"operationId": "clear_logs", "pathParams": map[string]any{"profile": "abc123"}}},
+		{"nextdns_request", map[string]any{"method": "GET", "path": "/profiles/abc123/logs/stream"}},
+		{"nextdns_request", map[string]any{"method": "POST", "path": "/profiles/abc123/denylist", "body": map[string]any{"id": "ads.example"}}},
+	} {
+		res, _ := readSrv.CallTool(context.Background(), RequestContext{}, call.tool, call.args)
+		raw, _ := json.Marshal(res)
+		if !strings.Contains(string(raw), "not_available_on_read_tier") {
+			t.Fatalf("expected %+v blocked on read tier, got %s", call, string(raw))
+		}
+	}
+	if len(seen) != beforeBlocked {
+		t.Fatalf("blocked read-tier calls reached upstream: %+v", seen[beforeBlocked:])
+	}
+
+	// Missing NEXTDNS_API_KEY returns missing_upstream_credentials lazily without hitting upstream.
+	t.Setenv("NEXTDNS_API_KEY", "")
+	res, _ := readSrv.CallTool(context.Background(), RequestContext{}, "nextdns_operation", map[string]any{"operationId": "list_profiles"})
+	raw, _ := json.Marshal(res)
+	if !strings.Contains(string(raw), "missing_upstream_credentials") || len(seen) != beforeBlocked {
+		t.Fatalf("expected missing_upstream_credentials without upstream call, got seen=%d raw=%s", len(seen), string(raw))
+	}
+}
+
 func TestStatusPingAndProxmoxTools(t *testing.T) {
 	t.Setenv("MCP_LOG_LEVEL", "silent")
 	svc := services.ServiceDefinition{

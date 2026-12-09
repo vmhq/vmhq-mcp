@@ -18,7 +18,7 @@ Correctness gates are `go vet ./...`, `go test -race -count=1 ./...`, and `CGO_E
 
 ## Services & Auth modes
 
-Included services (`internal/services/registry.go`): `miniflux`, `karakeep`, `searxng`, `proxmox`, `adguard`, `telltaledns` (plus optional Proxmox SSH tools).
+Included services (`internal/services/registry.go`): `miniflux`, `karakeep`, `searxng`, `proxmox`, `adguard`, `telltaledns`, `nextdns` (plus optional Proxmox SSH tools).
 
 | type | behavior |
 |------|----------|

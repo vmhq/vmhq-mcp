@@ -12,6 +12,7 @@ The server protects the MCP endpoint with its own bearer token (`MCP_ACCESS_TOKE
 - Proxmox
 - AdGuard Home
 - TelltaleDNS
+- NextDNS
 
 Each service's real URL is configured only in `.env`. Every service is optional: if you leave its `*_BASE_URL` empty or set `<SERVICE>_ENABLED=false` (e.g. `ADGUARD_ENABLED=false`, or `PROXMOX_SSH_ENABLED=false` for SSH tools), the MCP server starts normally and does not expose that service anywhere (not in tools, `vmhq_status`, `vmhq_find_operation`, or `/openapi.json`).
 
@@ -120,6 +121,8 @@ SEARXNG_BASE_URL=https://searxng.example.com
 PROXMOX_BASE_URL=https://proxmox.example.com
 ADGUARD_BASE_URL=https://adguard.example.com
 TELLTALEDNS_BASE_URL=https://telltaledns.example.com
+# NextDNS defaults to https://api.nextdns.io when NEXTDNS_API_KEY is set.
+# NEXTDNS_BASE_URL=https://api.nextdns.io
 
 # Optional per-service enable flags (default: true when *_BASE_URL is set).
 # Set to false/0/no/off to disable without clearing its URL or credentials.
@@ -129,6 +132,7 @@ TELLTALEDNS_BASE_URL=https://telltaledns.example.com
 # PROXMOX_ENABLED=true
 # ADGUARD_ENABLED=true
 # TELLTALEDNS_ENABLED=true
+# NEXTDNS_ENABLED=true
 
 # Service credentials
 MINIFLUX_TOKEN=
@@ -144,6 +148,9 @@ TELLTALEDNS_TOKEN=
 # Skip TLS verification for TelltaleDNS only (self-signed API TLS cert).
 # Only accepted when TELLTALEDNS_BASE_URL points at a private-network host.
 # TELLTALEDNS_INSECURE_TLS=true
+
+# NextDNS API key (from https://my.nextdns.io/account; sent as X-Api-Key)
+NEXTDNS_API_KEY=
 
 # Proxmox API token
 # Token ID format: USER@REALM!TOKENID
@@ -300,6 +307,7 @@ For each service:
 - `proxmox_lxc_list`, `proxmox_lxc_exec`, `proxmox_node_exec`, `proxmox_job_status` — SSH shell tools (enabled by `PROXMOX_SSH_HOST`)
 - `adguard_api_reference`, `adguard_operation`, `adguard_request`
 - `telltaledns_api_reference`, `telltaledns_operation`, `telltaledns_request`
+- `nextdns_api_reference`, `nextdns_operation`, `nextdns_request`
 
 Recommended agent workflow:
 
@@ -445,6 +453,7 @@ The local catalogue was built from the official documentation reviewed on 2026-0
 - Proxmox VE API viewer/docs: https://pve.proxmox.com/pve-docs/api-viewer/index.html
 - AdGuard Home API (OpenAPI spec): https://github.com/AdguardTeam/AdGuardHome/tree/master/openapi
 - TelltaleDNS API (OpenAPI spec, reviewed 2026-12-05): https://github.com/paimonsoror/telltaledns/blob/main/docs/api/openapi.json
+- NextDNS API (reviewed 2026-12-08): https://nextdns.github.io/api/
 
 ## Security changes (2026-09-27)
 

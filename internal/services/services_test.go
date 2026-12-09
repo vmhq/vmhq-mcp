@@ -88,6 +88,62 @@ func TestRegistryLoadingAndInsecureTLS(t *testing.T) {
 	}
 }
 
+func TestNextDNSRegistryLoading(t *testing.T) {
+	var nextdnsEntry RegistryEntry
+	found := false
+	for _, e := range Registry {
+		if e.ID == ServiceNextDNS {
+			nextdnsEntry = e
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("ServiceNextDNS not found in Registry")
+	}
+
+	// Unconfigured (neither BASE_URL nor API_KEY) stays disabled.
+	svc, err := FromRegistryEntry(nextdnsEntry, mapEnv(map[string]string{}))
+	if err != nil || svc != nil {
+		t.Fatalf("expected unconfigured nextdns to be nil, got %+v err=%v", svc, err)
+	}
+
+	// Setting NEXTDNS_API_KEY alone activates default https://api.nextdns.io.
+	svc, err = FromRegistryEntry(nextdnsEntry, mapEnv(map[string]string{
+		"NEXTDNS_API_KEY": "ndns_secret",
+	}))
+	if err != nil || svc == nil {
+		t.Fatalf("expected nextdns enabled via API key, got %+v err=%v", svc, err)
+	}
+	if svc.BaseURL != "https://api.nextdns.io" || svc.PingPath != "/profiles" {
+		t.Fatalf("unexpected nextdns defaults: %+v", svc)
+	}
+	if svc.Auth.Type != AuthHeader || svc.Auth.HeaderName != "X-Api-Key" || svc.Auth.TokenEnv != "NEXTDNS_API_KEY" {
+		t.Fatalf("unexpected nextdns auth: %+v", svc.Auth)
+	}
+
+	// Custom NEXTDNS_BASE_URL overrides default and works even without API key at startup.
+	svc, err = FromRegistryEntry(nextdnsEntry, mapEnv(map[string]string{
+		"NEXTDNS_BASE_URL": "https://nextdns-proxy.internal",
+	}))
+	if err != nil || svc == nil || svc.BaseURL != "https://nextdns-proxy.internal" {
+		t.Fatalf("expected custom nextdns base URL, got %+v err=%v", svc, err)
+	}
+
+	// NEXTDNS_ENABLED=false disables even when both URL and API key are set.
+	svc, err = FromRegistryEntry(nextdnsEntry, mapEnv(map[string]string{
+		"NEXTDNS_BASE_URL": "https://api.nextdns.io",
+		"NEXTDNS_API_KEY":  "ndns_secret",
+		"NEXTDNS_ENABLED":  "false",
+	}))
+	if err != nil || svc != nil {
+		t.Fatalf("expected disabled nextdns to be nil, got %+v err=%v", svc, err)
+	}
+
+	if cat, ok := CatalogFor(ServiceNextDNS); !ok || len(cat.Endpoints) == 0 {
+		t.Fatalf("expected populated NextDNS API catalog, got ok=%v len=%d", ok, len(cat.Endpoints))
+	}
+}
+
 func TestBuildURLAndInterpolatePath(t *testing.T) {
 	p, err := InterpolatePath("/v1/entries/{entryID}", map[string]any{"entryID": 42})
 	if err != nil || p != "/v1/entries/42" {

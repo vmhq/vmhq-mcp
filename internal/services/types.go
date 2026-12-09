@@ -12,6 +12,7 @@ const (
 	ServiceProxmox     ServiceID = "proxmox"
 	ServiceAdGuard     ServiceID = "adguard"
 	ServiceTelltaleDNS ServiceID = "telltaledns"
+	ServiceNextDNS     ServiceID = "nextdns"
 )
 
 // AuthType specifies how credentials are attached to upstream requests.
