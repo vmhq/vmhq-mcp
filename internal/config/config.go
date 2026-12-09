@@ -33,6 +33,9 @@ type AppConfig struct {
 	PocketID          *oauth.PocketIDConfig
 	ProxmoxSSH        *ssh.Config
 	AllowedHosts      []string
+	// OAuthCIMDDisabled rejects Client ID Metadata Document URLs as OAuth
+	// client_ids (MCP_OAUTH_CIMD=false; accepted by default).
+	OAuthCIMDDisabled bool
 }
 
 func requireEnv(name string) (string, error) {
@@ -237,6 +240,11 @@ func Load() (AppConfig, error) {
 		})
 	}
 
+	oauthCIMD, err := env.ReadBoolean("MCP_OAUTH_CIMD", true, env.DefaultReader)
+	if err != nil {
+		return AppConfig{}, err
+	}
+
 	allowedHosts := env.ReadCSV("MCP_ALLOWED_HOSTS", false)
 	publicURL := strings.TrimRight(os.Getenv("MCP_PUBLIC_URL"), "/")
 
@@ -307,5 +315,6 @@ func Load() (AppConfig, error) {
 		PocketID:          pocketID,
 		ProxmoxSSH:        proxmoxSSH,
 		AllowedHosts:      allowedHosts,
+		OAuthCIMDDisabled: !oauthCIMD,
 	}, nil
 }

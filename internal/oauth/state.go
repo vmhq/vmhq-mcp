@@ -3,6 +3,7 @@ package oauth
 import (
 	"encoding/json"
 	"math"
+	"net/http"
 	"os"
 	"slices"
 	"sort"
@@ -28,6 +29,9 @@ type RegisteredClient struct {
 	ClientIDIssuedAt int64    `json:"clientIdIssuedAt"`
 	RedirectURIs     []string `json:"redirectUris"`
 	ClientName       string   `json:"clientName,omitempty"`
+	// MetadataDocument marks a client whose client_id is a Client ID Metadata
+	// Document URL; its redirect URIs come from that document.
+	MetadataDocument bool `json:"metadataDocument,omitempty"`
 }
 
 // Identity holds the PocketID-verified user identity bound to a code or token.
@@ -124,6 +128,7 @@ type Store struct {
 	clientTTLMs     int64
 	nowMs           func() int64
 	pocketID        *PocketIDClient
+	cimd            *CIMDFetcher
 	stopPrune       chan struct{}
 	closeOnce       sync.Once
 }
@@ -133,6 +138,9 @@ type StoreOptions struct {
 	StatePath string
 	PocketID  *PocketIDClient
 	NoPruner  bool
+	// CIMDTransport overrides the public-only transport used to fetch Client
+	// ID Metadata Documents (tests only).
+	CIMDTransport http.RoundTripper
 }
 
 // NewStore creates a Store, reads TTL env vars, loads persisted state from disk,
@@ -176,6 +184,7 @@ func NewStore(opts StoreOptions) (*Store, error) {
 		clientTTLMs:           clientTTLMs,
 		nowMs:                 func() int64 { return time.Now().UnixMilli() },
 		pocketID:              pClient,
+		cimd:                  NewCIMDFetcher(opts.CIMDTransport),
 		stopPrune:             make(chan struct{}),
 	}
 

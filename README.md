@@ -234,8 +234,16 @@ MINIFLUX_AUTH_MODE=x-auth-token
 # Proxmox shell). Registration is public, so without this any client that
 # completes a sign-in can obtain an admin token. Connect your client once: the
 # error page (or the oauth_admin_client_not_pinned log line) names its id.
-# Listed clients are never aged out. Strongly recommended.
+# Listed clients are never aged out. Strongly recommended. Clients that use a
+# Client ID Metadata Document have a stable URL id
+# (e.g. https://app.example.com/oauth/client.json), which can be pinned too.
 # MCP_ADMIN_CLIENT_IDS=vmhq_xxxxxxxxxxxxxxxxxxxxxxxx
+
+# Accept OAuth Client ID Metadata Documents: a client may use an https URL as its
+# client_id, and the server fetches that JSON document (public addresses only,
+# no redirects, 64 KiB cap) to learn its name and redirect URIs. Defaults to true.
+# Redirect hosts are still checked against MCP_ALLOWED_REDIRECT_HOSTS.
+# MCP_OAUTH_CIMD=true
 
 # Access token lifetime in seconds (default 86400 = 24h). Clients renew with a
 # refresh token, which rotates on every use.
@@ -273,7 +281,12 @@ In Claude, add a custom connector pointing to:
 https://mcp.example.com/mcp
 ```
 
-Leave the advanced OAuth Client ID and OAuth Client Secret fields empty. The server publishes OAuth metadata and supports public Dynamic Client Registration at `/oauth/register`, so Claude can register itself and obtain a token automatically before authorization.
+Leave the advanced OAuth Client ID and OAuth Client Secret fields empty. The server publishes OAuth metadata and accepts both ways an MCP client can register itself without help:
+
+- **Client ID Metadata Documents** (preferred since MCP `2026-07-28`): the client uses an `https://` URL as its `client_id`, and the server fetches that JSON document to learn the client's name and redirect URIs. The fetch only reaches public IP addresses, follows no redirects, and is capped at 64 KiB. The consent page shows which host published the document, and warns when the code goes to a `localhost` redirect. Disable with `MCP_OAUTH_CIMD=false`.
+- **Dynamic Client Registration** at `/oauth/register` (deprecated by MCP `2026-07-28`, kept for older clients).
+
+Authorization responses carry the RFC 9207 `iss` parameter, and the metadata advertises it (`authorization_response_iss_parameter_supported`).
 
 When you click **Authorize**, the server redirects you to your **PocketID** instance to sign in (passkey). After a successful PocketID login you briefly see a “Connected” page and return to Claude automatically. If OAuth fails after a server reset or state wipe, remove the connector in Claude and add it again so it re-registers.
 
@@ -293,6 +306,15 @@ The interactive OAuth login delegates user authentication to a self-hosted [Pock
 4. Copy the generated **Client ID** and **Client Secret** into `POCKETID_CLIENT_ID` / `POCKETID_CLIENT_SECRET`, and set `POCKETID_ISSUER` to your PocketID base URL.
 
 If the `POCKETID_*` vars are not set, the interactive `/oauth/authorize` flow returns an error page; the static `MCP_ACCESS_TOKEN` bearer still works for machine access.
+
+## MCP protocol versions
+
+The server speaks the Streamable HTTP transport for MCP `2026-07-28` and for the earlier `2025-11-25`, `2025-06-18`, `2025-03-26` and `2024-11-05` revisions on the same endpoints.
+
+- **`2026-07-28` (stateless):** there is no `initialize` handshake. Every request carries its version in `params._meta["io.modelcontextprotocol/protocolVersion"]`, plus the `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` (for `tools/call`) headers. A header that disagrees with the body gets `400` with error `-32020` (HeaderMismatch); an unknown version gets `400` with `-32022` and the supported list; an unknown method (including the removed `ping` and `logging/setLevel`) gets `404` with `-32601`. `server/discover` returns the supported versions and capabilities. Results carry `resultType: "complete"` and the server identity in `_meta`; `server/discover` and `tools/list` add `ttlMs` (10 minutes) and `cacheScope: "private"`. JSON-RPC batches are rejected.
+- **Older revisions:** clients still send `initialize` and get the version they asked for, or `2025-11-25` when they asked for one the server does not know. Batches and `ping` keep working, and results keep their old shape.
+
+The server never mints sessions, opens no GET stream (GET and DELETE answer `405`), and sends no server-initiated requests, so none of the removed session, SSE-resumption or subscription mechanics apply.
 
 ## MCP tools
 

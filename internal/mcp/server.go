@@ -19,17 +19,7 @@ import (
 	"github.com/vmhq/vmhq-mcp/internal/ssh"
 )
 
-const (
-	defaultProtocolVersion = "2025-06-18"
-	maxBatchSize           = 100
-)
-
-var supportedProtocolVersions = []string{
-	"2025-11-25",
-	"2025-06-18",
-	"2025-03-26",
-	"2024-11-05",
-}
+const maxBatchSize = 100
 
 var iconMimeByExt = map[string]string{
 	"svg":  "image/svg+xml",
@@ -148,15 +138,22 @@ type jsonRPCResponse struct {
 }
 
 func writeRPCError(w http.ResponseWriter, status, code int, msg string, extraHeaders map[string]string) {
+	writeRPCErrorResponse(w, status, json.RawMessage("null"), &jsonRPCError{Code: code, Message: msg}, extraHeaders)
+}
+
+func writeRPCErrorResponse(w http.ResponseWriter, status int, id json.RawMessage, rpcErr *jsonRPCError, extraHeaders map[string]string) {
 	for k, v := range extraHeaders {
 		w.Header().Set(k, v)
+	}
+	if len(id) == 0 {
+		id = json.RawMessage("null")
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(jsonRPCResponse{
 		JSONRPC: "2.0",
-		ID:      json.RawMessage("null"),
-		Error:   &jsonRPCError{Code: code, Message: msg},
+		ID:      id,
+		Error:   rpcErr,
 	})
 }
 
@@ -200,7 +197,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request, reqCtx Requ
 		})
 	default:
 		writeRPCError(w, http.StatusMethodNotAllowed, -32000, "Method not allowed.", map[string]string{
-			"Allow": "GET, POST, DELETE",
+			"Allow": "POST",
 		})
 	}
 }
@@ -257,6 +254,13 @@ func (s *Server) handlePost(w http.ResponseWriter, req *http.Request, reqCtx Req
 		messages = []jsonRPCRequest{single}
 	}
 
+	if !isBatch {
+		if info := inspectMessage(messages[0]); info.modern() {
+			s.handleModern(w, req, reqCtx, messages[0], info)
+			return
+		}
+	}
+
 	hasInit := false
 	for _, m := range messages {
 		if m.JSONRPC != "2.0" || m.Method == "" {
@@ -266,6 +270,10 @@ func (s *Server) handlePost(w http.ResponseWriter, req *http.Request, reqCtx Req
 		if m.Method == "initialize" {
 			hasInit = true
 		}
+		if isBatch && inspectMessage(m).modern() {
+			writeRPCError(w, http.StatusBadRequest, -32600, fmt.Sprintf("Invalid Request: JSON-RPC batches are not supported in protocol version %s", latestProtocolVersion), nil)
+			return
+		}
 	}
 	if hasInit && len(messages) > 1 {
 		writeRPCError(w, http.StatusBadRequest, -32600, "Invalid Request: Only one initialization request is allowed", nil)
@@ -273,19 +281,30 @@ func (s *Server) handlePost(w http.ResponseWriter, req *http.Request, reqCtx Req
 	}
 
 	if !hasInit {
-		if pv := req.Header.Get("MCP-Protocol-Version"); pv != "" && !slices.Contains(supportedProtocolVersions, pv) {
-			writeRPCError(w, http.StatusBadRequest, -32000, fmt.Sprintf("Unsupported protocol version: %s (supported versions: %s)", pv, strings.Join(supportedProtocolVersions, ", ")), nil)
-			return
+		if pv := req.Header.Get(headerProtocolVersion); pv != "" {
+			if isModernVersion(pv) {
+				// A modern header promises a modern body; without the _meta version
+				// the two disagree.
+				writeRPCError(w, http.StatusBadRequest, codeHeaderMismatch, fmt.Sprintf("Header mismatch: %s header value '%s' requires %s in params._meta", headerProtocolVersion, pv, metaProtocolVersion), nil)
+				return
+			}
+			if !isLegacyVersion(pv) {
+				id := json.RawMessage("null")
+				if !isBatch {
+					id = messages[0].ID
+				}
+				writeRPCErrorResponse(w, http.StatusBadRequest, id, unsupportedVersionError(pv), nil)
+				return
+			}
 		}
 	}
 
 	responses := make([]jsonRPCResponse, 0, len(messages))
 	for _, msg := range messages {
-		// Notifications carry no id and expect no JSON-RPC response.
-		if len(msg.ID) == 0 || bytes.Equal(bytes.TrimSpace(msg.ID), []byte("null")) && strings.HasPrefix(msg.Method, "notifications/") {
+		if isNotification(msg) {
 			continue
 		}
-		responses = append(responses, s.dispatch(req.Context(), reqCtx, msg))
+		responses = append(responses, s.dispatchLegacy(req.Context(), reqCtx, msg))
 	}
 
 	if len(responses) == 0 {
@@ -302,7 +321,133 @@ func (s *Server) handlePost(w http.ResponseWriter, req *http.Request, reqCtx Req
 	}
 }
 
-func (s *Server) dispatch(ctx context.Context, reqCtx RequestContext, msg jsonRPCRequest) jsonRPCResponse {
+// handleModern serves one request under the stateless 2026-07-28 semantics:
+// the protocol version travels in _meta and the HTTP headers mirror the body.
+func (s *Server) handleModern(w http.ResponseWriter, req *http.Request, reqCtx RequestContext, msg jsonRPCRequest, info messageInfo) {
+	if msg.JSONRPC != "2.0" || msg.Method == "" {
+		writeRPCError(w, http.StatusBadRequest, -32700, "Parse error: Invalid JSON-RPC message", nil)
+		return
+	}
+	id := msg.ID
+	if mismatch := validateModernHeaders(
+		req.Header.Get(headerProtocolVersion),
+		req.Header.Get(headerMethod),
+		req.Header.Values(headerName),
+		msg, info,
+	); mismatch != "" {
+		writeRPCErrorResponse(w, http.StatusBadRequest, id, &jsonRPCError{Code: codeHeaderMismatch, Message: mismatch}, nil)
+		return
+	}
+	if !isModernVersion(info.metaVersion) {
+		writeRPCErrorResponse(w, http.StatusBadRequest, id, unsupportedVersionError(info.metaVersion), nil)
+		return
+	}
+	if isNotification(msg) {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+
+	resp := s.dispatchModern(req.Context(), reqCtx, msg)
+	status := http.StatusOK
+	if resp.Error != nil && resp.Error.Code == -32601 {
+		// Modern servers answer unknown methods with 404 so clients can tell
+		// them apart from a legacy HTTP+SSE server's bare 404.
+		status = http.StatusNotFound
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func (s *Server) serverInfo() map[string]any {
+	info := map[string]any{
+		"name":    "vmhq-mcp",
+		"version": "0.1.0",
+	}
+	if s.iconURL != "" {
+		info["icons"] = []map[string]any{iconMetadata(s.iconURL)}
+	}
+	return info
+}
+
+func serverCapabilities() map[string]any {
+	return map[string]any{"tools": map[string]any{}}
+}
+
+func resultResponse(id json.RawMessage, result any) jsonRPCResponse {
+	return jsonRPCResponse{JSONRPC: "2.0", ID: id, Result: result}
+}
+
+func errorResponse(id json.RawMessage, code int, msg string) jsonRPCResponse {
+	return jsonRPCResponse{JSONRPC: "2.0", ID: id, Error: &jsonRPCError{Code: code, Message: msg}}
+}
+
+func methodNotFound(id json.RawMessage, method string) jsonRPCResponse {
+	return errorResponse(id, -32601, fmt.Sprintf("Method not found: %s", method))
+}
+
+// callTool decodes tools/call params and runs the tool. It returns either a
+// result or a JSON-RPC error response.
+func (s *Server) callTool(ctx context.Context, reqCtx RequestContext, msg jsonRPCRequest) (ToolResult, *jsonRPCResponse) {
+	var params struct {
+		Name      string         `json:"name"`
+		Arguments map[string]any `json:"arguments"`
+	}
+	if err := json.Unmarshal(msg.Params, &params); err != nil || params.Name == "" {
+		resp := errorResponse(msg.ID, -32602, "Invalid params: tool name is required")
+		return ToolResult{}, &resp
+	}
+	res, ok := s.CallTool(ctx, reqCtx, params.Name, params.Arguments)
+	if !ok {
+		resp := errorResponse(msg.ID, -32602, fmt.Sprintf("Tool %s not found", params.Name))
+		return ToolResult{}, &resp
+	}
+	return res, nil
+}
+
+// dispatchModern handles a 2026-07-28 request. Every result carries
+// resultType and the server identity; list results carry cache hints.
+func (s *Server) dispatchModern(ctx context.Context, reqCtx RequestContext, msg jsonRPCRequest) jsonRPCResponse {
+	var result map[string]any
+	switch msg.Method {
+	case "server/discover":
+		result = s.discoverResult()
+	case "tools/list":
+		result = map[string]any{
+			"tools":      s.toolDefs,
+			"ttlMs":      listCacheTTLMs,
+			"cacheScope": listCacheScope,
+		}
+	case "tools/call":
+		res, errResp := s.callTool(ctx, reqCtx, msg)
+		if errResp != nil {
+			return *errResp
+		}
+		result = map[string]any{"content": res.Content}
+		if res.IsError {
+			result["isError"] = true
+		}
+	default:
+		// initialize, ping and logging/setLevel no longer exist in this revision.
+		return methodNotFound(msg.ID, msg.Method)
+	}
+	result["resultType"] = "complete"
+	result["_meta"] = map[string]any{metaServerInfo: s.serverInfo()}
+	return resultResponse(msg.ID, result)
+}
+
+func (s *Server) discoverResult() map[string]any {
+	return map[string]any{
+		"supportedVersions": supportedProtocolVersions,
+		"capabilities":      serverCapabilities(),
+		"ttlMs":             listCacheTTLMs,
+		"cacheScope":        listCacheScope,
+	}
+}
+
+// dispatchLegacy handles a request from a handshake-based (2025-11-25 and
+// earlier) client. Results keep their legacy shape.
+func (s *Server) dispatchLegacy(ctx context.Context, reqCtx RequestContext, msg jsonRPCRequest) jsonRPCResponse {
 	switch msg.Method {
 	case "initialize":
 		var params struct {
@@ -311,74 +456,39 @@ func (s *Server) dispatch(ctx context.Context, reqCtx RequestContext, msg jsonRP
 		if len(msg.Params) > 0 {
 			_ = json.Unmarshal(msg.Params, &params)
 		}
-		version := defaultProtocolVersion
-		if slices.Contains(supportedProtocolVersions, params.ProtocolVersion) {
+		// Echo a supported legacy version; otherwise offer the newest legacy
+		// one. Modern versions are never negotiated through initialize.
+		version := latestLegacyProtocolVersion
+		if isLegacyVersion(params.ProtocolVersion) {
 			version = params.ProtocolVersion
 		}
-		serverInfo := map[string]any{
-			"name":    "vmhq-mcp",
-			"version": "0.1.0",
-		}
-		if s.iconURL != "" {
-			serverInfo["icons"] = []map[string]any{iconMetadata(s.iconURL)}
-		}
-		return jsonRPCResponse{
-			JSONRPC: "2.0",
-			ID:      msg.ID,
-			Result: map[string]any{
-				"protocolVersion": version,
-				"capabilities":    map[string]any{"tools": map[string]any{}},
-				"serverInfo":      serverInfo,
-			},
-		}
+		return resultResponse(msg.ID, map[string]any{
+			"protocolVersion": version,
+			"capabilities":    serverCapabilities(),
+			"serverInfo":      s.serverInfo(),
+		})
+
+	case "server/discover":
+		// Answered for clients probing without per-request _meta.
+		result := s.discoverResult()
+		result["resultType"] = "complete"
+		result["_meta"] = map[string]any{metaServerInfo: s.serverInfo()}
+		return resultResponse(msg.ID, result)
 
 	case "ping":
-		return jsonRPCResponse{
-			JSONRPC: "2.0",
-			ID:      msg.ID,
-			Result:  map[string]any{},
-		}
+		return resultResponse(msg.ID, map[string]any{})
 
 	case "tools/list":
-		return jsonRPCResponse{
-			JSONRPC: "2.0",
-			ID:      msg.ID,
-			Result: map[string]any{
-				"tools": s.toolDefs,
-			},
-		}
+		return resultResponse(msg.ID, map[string]any{"tools": s.toolDefs})
 
 	case "tools/call":
-		var params struct {
-			Name      string         `json:"name"`
-			Arguments map[string]any `json:"arguments"`
+		res, errResp := s.callTool(ctx, reqCtx, msg)
+		if errResp != nil {
+			return *errResp
 		}
-		if err := json.Unmarshal(msg.Params, &params); err != nil || params.Name == "" {
-			return jsonRPCResponse{
-				JSONRPC: "2.0",
-				ID:      msg.ID,
-				Error:   &jsonRPCError{Code: -32602, Message: "Invalid params: tool name is required"},
-			}
-		}
-		res, ok := s.CallTool(ctx, reqCtx, params.Name, params.Arguments)
-		if !ok {
-			return jsonRPCResponse{
-				JSONRPC: "2.0",
-				ID:      msg.ID,
-				Error:   &jsonRPCError{Code: -32602, Message: fmt.Sprintf("Tool %s not found", params.Name)},
-			}
-		}
-		return jsonRPCResponse{
-			JSONRPC: "2.0",
-			ID:      msg.ID,
-			Result:  res,
-		}
+		return resultResponse(msg.ID, res)
 
 	default:
-		return jsonRPCResponse{
-			JSONRPC: "2.0",
-			ID:      msg.ID,
-			Error:   &jsonRPCError{Code: -32601, Message: fmt.Sprintf("Method not found: %s", msg.Method)},
-		}
+		return methodNotFound(msg.ID, msg.Method)
 	}
 }

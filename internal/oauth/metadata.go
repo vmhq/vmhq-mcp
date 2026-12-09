@@ -55,6 +55,9 @@ func AuthorizationServerMetadata(w http.ResponseWriter, cfg Config, req *http.Re
 		"code_challenge_methods_supported":      []string{"S256"},
 		"token_endpoint_auth_methods_supported": []string{"none"},
 		"scopes_supported":                      []string{"mcp"},
+		// RFC 9207: authorization responses carry iss.
+		"authorization_response_iss_parameter_supported": true,
+		"client_id_metadata_document_supported":          !cfg.DisableCIMD,
 	}
 	if cfg.IconURL != "" {
 		payload["logo_uri"] = cfg.IconURL
@@ -64,6 +67,8 @@ func AuthorizationServerMetadata(w http.ResponseWriter, cfg Config, req *http.Re
 
 // RegisterClient implements RFC 7591 public dynamic client registration with
 // redirect-URI validation, host allowlist enforcement, and bounded client table.
+// MCP 2026-07-28 deprecates it in favor of Client ID Metadata Documents; it
+// stays for clients that do not support those yet.
 func (s *Store) RegisterClient(w http.ResponseWriter, req *http.Request) {
 	text, err := httpguards.ReadBodyTextCapped(req, httpguards.MaxRequestBodyBytes)
 	if err != nil {
@@ -129,6 +134,12 @@ func (s *Store) RegisterClient(w http.ResponseWriter, req *http.Request) {
 	if len(clientName) > 256 {
 		clientName = clientName[:256]
 	}
+	// OIDC Dynamic Client Registration application_type; MCP clients must send
+	// it. Only the two defined values are echoed back.
+	applicationType, _ := body["application_type"].(string)
+	if applicationType != "native" && applicationType != "web" {
+		applicationType = ""
+	}
 
 	client := &RegisteredClient{
 		ClientID:         clientID,
@@ -156,6 +167,9 @@ func (s *Store) RegisterClient(w http.ResponseWriter, req *http.Request) {
 	}
 	if client.ClientName != "" {
 		resp["client_name"] = client.ClientName
+	}
+	if applicationType != "" {
+		resp["application_type"] = applicationType
 	}
 	writeJSON(w, http.StatusCreated, resp, nil)
 }
