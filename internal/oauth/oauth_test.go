@@ -445,3 +445,30 @@ func TestParseFormOrJSONIsLenient(t *testing.T) {
 		}
 	}
 }
+
+func TestConsentOriginAllowed(t *testing.T) {
+	const want = "https://mcp.example.com"
+	cases := []struct {
+		name, origin, site string
+		ok                 bool
+	}{
+		{"exact origin", want, "", true},
+		{"foreign origin", "https://evil.example", "same-origin", false},
+		{"null origin same-origin fetch", "null", "same-origin", true},
+		{"null origin cross-site fetch", "null", "cross-site", false},
+		{"missing origin same-origin fetch", "", "same-origin", true},
+		{"missing origin no fetch metadata", "", "", false},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodPost, "/oauth/authorize", nil)
+		if tc.origin != "" {
+			req.Header.Set("Origin", tc.origin)
+		}
+		if tc.site != "" {
+			req.Header.Set("Sec-Fetch-Site", tc.site)
+		}
+		if got := consentOriginAllowed(req, want); got != tc.ok {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.ok)
+		}
+	}
+}

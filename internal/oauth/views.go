@@ -22,7 +22,10 @@ type ConsentDetails struct {
 func setCommonFormHeaders(h http.Header, csp string) {
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy", csp)
-	h.Set("Referrer-Policy", "no-referrer")
+	// "same-origin", not "no-referrer": under no-referrer browsers serialize
+	// the Origin of a form POST as "null", which breaks the consent origin
+	// check. same-origin still sends nothing to cross-origin destinations.
+	h.Set("Referrer-Policy", "same-origin")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
 }
