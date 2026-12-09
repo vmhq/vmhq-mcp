@@ -1,7 +1,7 @@
 {
   "name": "vmhq-mcp",
   "version": "0.1.0",
-  "description": "Personal VMHQ MCP connector for Miniflux, Karakeep, SearXNG, Proxmox, AdGuard Home, and TelltaleDNS.",
+  "description": "Personal VMHQ MCP connector for Miniflux, Karakeep, SearXNG, Proxmox, AdGuard Home, TelltaleDNS, and NextDNS.",
   "author": {
     "name": "VMHQ",
     "email": "vicentem@vmhq.cl",
@@ -18,14 +18,15 @@
     "searxng",
     "proxmox",
     "adguard",
-    "telltaledns"
+    "telltaledns",
+    "nextdns"
   ],
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "VMHQ MCP",
     "shortDescription": "Connect Codex to your personal VMHQ MCP tools",
-    "longDescription": "Use the VMHQ MCP plugin to connect Codex to your remote personal MCP endpoint for Miniflux, Karakeep, SearXNG, Proxmox, AdGuard Home, and TelltaleDNS. The plugin stores no secrets; Codex reads the bearer token from VMHQ_MCP_API_KEY.",
+    "longDescription": "Use the VMHQ MCP plugin to connect Codex to your remote personal MCP endpoint for Miniflux, Karakeep, SearXNG, Proxmox, AdGuard Home, TelltaleDNS, and NextDNS. The plugin stores no secrets; Codex reads the bearer token from VMHQ_MCP_API_KEY.",
     "developerName": "VMHQ",
     "category": "Productivity",
     "capabilities": [

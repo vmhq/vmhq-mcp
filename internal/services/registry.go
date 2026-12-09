@@ -18,6 +18,7 @@ type RegistryEntry struct {
 	DefaultPathPrefix string
 	BaseURLEnv        string
 	DefaultBaseURL    string
+	DefaultBaseURLIf  string // optional env var that activates DefaultBaseURL when BaseURLEnv is unset
 	EnabledEnv        string
 	AuthFunc          func(readEnv env.Reader) (ServiceAuth, error)
 	ReadAuthFunc      func(readEnv env.Reader) (*ServiceAuth, error)
@@ -111,6 +112,12 @@ func readInsecureTLS(entry RegistryEntry, baseURL string, readEnv env.Reader) (b
 func bearerAuth(tokenEnv string) func(env.Reader) (ServiceAuth, error) {
 	return func(env.Reader) (ServiceAuth, error) {
 		return ServiceAuth{Type: AuthBearer, TokenEnv: tokenEnv}, nil
+	}
+}
+
+func headerAuth(tokenEnv, headerName string) func(env.Reader) (ServiceAuth, error) {
+	return func(env.Reader) (ServiceAuth, error) {
+		return ServiceAuth{Type: AuthHeader, TokenEnv: tokenEnv, HeaderName: headerName}, nil
 	}
 }
 
@@ -245,6 +252,17 @@ var Registry = []RegistryEntry{
 		PingPath:          "/api/v1/system/info",
 		InsecureTLSEnv:    "TELLTALEDNS_INSECURE_TLS",
 	},
+	{
+		ID:                ServiceNextDNS,
+		Title:             "NextDNS",
+		BaseURLEnv:        "NEXTDNS_BASE_URL",
+		DefaultBaseURL:    "https://api.nextdns.io",
+		DefaultBaseURLIf:  "NEXTDNS_API_KEY",
+		EnabledEnv:        "NEXTDNS_ENABLED",
+		AuthFunc:          headerAuth("NEXTDNS_API_KEY", "X-Api-Key"),
+		DefaultPathPrefix: "/",
+		PingPath:          "/profiles",
+	},
 }
 
 // FromRegistryEntry resolves a RegistryEntry against readEnv, returning nil
@@ -263,11 +281,16 @@ func FromRegistryEntry(entry RegistryEntry, readEnv env.Reader) (*ServiceDefinit
 		}
 	}
 
+	defaultBaseURL := entry.DefaultBaseURL
+	if entry.DefaultBaseURLIf != "" && strings.TrimSpace(readEnv(entry.DefaultBaseURLIf)) == "" {
+		defaultBaseURL = ""
+	}
+
 	var baseURL string
 	if entry.BaseURLEnv != "" {
-		baseURL = strings.TrimSpace(readEnv(entry.BaseURLEnv, entry.DefaultBaseURL))
+		baseURL = strings.TrimSpace(readEnv(entry.BaseURLEnv, defaultBaseURL))
 	} else {
-		baseURL = strings.TrimSpace(entry.DefaultBaseURL)
+		baseURL = strings.TrimSpace(defaultBaseURL)
 	}
 	if baseURL == "" {
 		return nil, nil

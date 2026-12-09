@@ -441,6 +441,115 @@ var APICatalogs = map[ServiceID]APICatalog{
 			{OperationID: "revoke_display", Method: MethodDELETE, Path: "/api/v1/displays/{id}", Group: "auth", Summary: "Revoke a wall display token (admin).", Destructive: true},
 		},
 	},
+	ServiceNextDNS: {
+		Service:    ServiceNextDNS,
+		Title:      "NextDNS API",
+		DocsURL:    "https://nextdns.github.io/api/",
+		CheckedAt:  "2026-12-08",
+		Auth:       "X-Api-Key header (configure NEXTDNS_API_KEY from https://my.nextdns.io/account).",
+		Pagination: "List, analytics, and logs endpoints use cursor and limit query parameters; next page cursor is returned in meta.pagination.cursor.",
+		Notes: []string{
+			"NextDNS API base URL defaults to https://api.nextdns.io when NEXTDNS_API_KEY is set (can be overridden with NEXTDNS_BASE_URL).",
+			"Profile-scoped paths require {profile}, the 6-character profile ID returned by list_profiles.",
+			"Time range query parameters (from, to) accept ISO 8601 timestamps, Unix timestamps, or relative offsets such as -1h, -24h, -7d, -30d.",
+			"GET /profiles/{profile}/logs/stream is an unbounded Server-Sent Events (SSE) stream and is intentionally omitted; use list_logs instead.",
+			"For download_logs, pass query {redirect: 0} to receive the CSV download URL in JSON instead of an off-origin redirect.",
+		},
+		Endpoints: []APIEndpoint{
+			// Profiles
+			{OperationID: "list_profiles", Method: MethodGET, Path: "/profiles", Group: "profiles", Summary: "List all NextDNS profiles accessible by the account.", Query: []string{"cursor", "limit"}},
+			{OperationID: "create_profile", Method: MethodPOST, Path: "/profiles", Group: "profiles", Summary: "Create a new NextDNS profile.", Body: "{ name: string, ... }", Destructive: true},
+			{OperationID: "get_profile", Method: MethodGET, Path: "/profiles/{profile}", Group: "profiles", Summary: "Get the complete configuration of a profile."},
+			{OperationID: "update_profile", Method: MethodPATCH, Path: "/profiles/{profile}", Group: "profiles", Summary: "Update top-level profile settings (such as name).", Body: "{ name?: string, ... }", Destructive: true},
+			{OperationID: "delete_profile", Method: MethodDELETE, Path: "/profiles/{profile}", Group: "profiles", Summary: "Delete a profile or remove access to a shared profile.", Destructive: true},
+
+			// Security
+			{OperationID: "get_security", Method: MethodGET, Path: "/profiles/{profile}/security", Group: "security", Summary: "Get security settings for a profile."},
+			{OperationID: "update_security", Method: MethodPATCH, Path: "/profiles/{profile}/security", Group: "security", Summary: "Update security protection toggles.", Body: "{ threatIntelligenceFeeds?: boolean, aiThreatDetection?: boolean, googleSafeBrowsing?: boolean, cryptojacking?: boolean, dnsRebinding?: boolean, idnHomographs?: boolean, typosquatting?: boolean, dga?: boolean, nrd?: boolean, ddns?: boolean, parking?: boolean, csam?: boolean }", Destructive: true},
+			{OperationID: "list_security_tlds", Method: MethodGET, Path: "/profiles/{profile}/security/tlds", Group: "security", Summary: "List blocked top-level domains (TLDs)."},
+			{OperationID: "replace_security_tlds", Method: MethodPUT, Path: "/profiles/{profile}/security/tlds", Group: "security", Summary: "Replace the entire list of blocked TLDs.", Body: "[{ id: string }]", Destructive: true},
+			{OperationID: "add_security_tld", Method: MethodPOST, Path: "/profiles/{profile}/security/tlds", Group: "security", Summary: "Add a TLD to the blocked TLDs list.", Body: "{ id: string }", Destructive: true},
+			{OperationID: "delete_security_tld", Method: MethodDELETE, Path: "/profiles/{profile}/security/tlds/{id}", Group: "security", Summary: "Remove a TLD from the blocked TLDs list.", Destructive: true},
+
+			// Privacy
+			{OperationID: "get_privacy", Method: MethodGET, Path: "/profiles/{profile}/privacy", Group: "privacy", Summary: "Get privacy settings (blocklists, native tracking protection, disguised trackers, affiliate links)."},
+			{OperationID: "update_privacy", Method: MethodPATCH, Path: "/profiles/{profile}/privacy", Group: "privacy", Summary: "Update privacy toggles.", Body: "{ disguisedTrackers?: boolean, allowAffiliate?: boolean }", Destructive: true},
+			{OperationID: "list_privacy_blocklists", Method: MethodGET, Path: "/profiles/{profile}/privacy/blocklists", Group: "privacy", Summary: "List enabled ad & tracker blocklists."},
+			{OperationID: "replace_privacy_blocklists", Method: MethodPUT, Path: "/profiles/{profile}/privacy/blocklists", Group: "privacy", Summary: "Replace the list of enabled blocklists.", Body: "[{ id: string }]", Destructive: true},
+			{OperationID: "add_privacy_blocklist", Method: MethodPOST, Path: "/profiles/{profile}/privacy/blocklists", Group: "privacy", Summary: "Enable a blocklist (e.g. nextdns-recommended, oisd).", Body: "{ id: string }", Destructive: true},
+			{OperationID: "delete_privacy_blocklist", Method: MethodDELETE, Path: "/profiles/{profile}/privacy/blocklists/{id}", Group: "privacy", Summary: "Disable a blocklist.", Destructive: true},
+			{OperationID: "list_privacy_natives", Method: MethodGET, Path: "/profiles/{profile}/privacy/natives", Group: "privacy", Summary: "List enabled native tracking protections (e.g. apple, windows, samsung)."},
+			{OperationID: "replace_privacy_natives", Method: MethodPUT, Path: "/profiles/{profile}/privacy/natives", Group: "privacy", Summary: "Replace enabled native tracking protections.", Body: "[{ id: string }]", Destructive: true},
+			{OperationID: "add_privacy_native", Method: MethodPOST, Path: "/profiles/{profile}/privacy/natives", Group: "privacy", Summary: "Enable a native tracking protection.", Body: "{ id: string }", Destructive: true},
+			{OperationID: "delete_privacy_native", Method: MethodDELETE, Path: "/profiles/{profile}/privacy/natives/{id}", Group: "privacy", Summary: "Disable a native tracking protection.", Destructive: true},
+
+			// Parental Control
+			{OperationID: "get_parental_control", Method: MethodGET, Path: "/profiles/{profile}/parentalControl", Group: "parental_control", Summary: "Get parental control settings."},
+			{OperationID: "update_parental_control", Method: MethodPATCH, Path: "/profiles/{profile}/parentalControl", Group: "parental_control", Summary: "Update parental control toggles.", Body: "{ safeSearch?: boolean, youtubeRestrictedMode?: boolean, blockBypass?: boolean }", Destructive: true},
+			{OperationID: "list_parental_services", Method: MethodGET, Path: "/profiles/{profile}/parentalControl/services", Group: "parental_control", Summary: "List blocked websites, apps, and games."},
+			{OperationID: "replace_parental_services", Method: MethodPUT, Path: "/profiles/{profile}/parentalControl/services", Group: "parental_control", Summary: "Replace blocked parental control services.", Body: "[{ id: string, active?: boolean, recreation?: boolean }]", Destructive: true},
+			{OperationID: "add_parental_service", Method: MethodPOST, Path: "/profiles/{profile}/parentalControl/services", Group: "parental_control", Summary: "Add a website, app, or game to parental control.", Body: "{ id: string, active?: boolean, recreation?: boolean }", Destructive: true},
+			{OperationID: "update_parental_service", Method: MethodPATCH, Path: "/profiles/{profile}/parentalControl/services/{id}", Group: "parental_control", Summary: "Update active or recreation state for a parental control service.", Body: "{ active?: boolean, recreation?: boolean }", Destructive: true},
+			{OperationID: "delete_parental_service", Method: MethodDELETE, Path: "/profiles/{profile}/parentalControl/services/{id}", Group: "parental_control", Summary: "Remove a service from parental control.", Destructive: true},
+			{OperationID: "list_parental_categories", Method: MethodGET, Path: "/profiles/{profile}/parentalControl/categories", Group: "parental_control", Summary: "List blocked content categories."},
+			{OperationID: "replace_parental_categories", Method: MethodPUT, Path: "/profiles/{profile}/parentalControl/categories", Group: "parental_control", Summary: "Replace blocked content categories.", Body: "[{ id: string, active?: boolean, recreation?: boolean }]", Destructive: true},
+			{OperationID: "add_parental_category", Method: MethodPOST, Path: "/profiles/{profile}/parentalControl/categories", Group: "parental_control", Summary: "Add a content category to parental control.", Body: "{ id: string, active?: boolean, recreation?: boolean }", Destructive: true},
+			{OperationID: "update_parental_category", Method: MethodPATCH, Path: "/profiles/{profile}/parentalControl/categories/{id}", Group: "parental_control", Summary: "Update active or recreation state for a content category.", Body: "{ active?: boolean, recreation?: boolean }", Destructive: true},
+			{OperationID: "delete_parental_category", Method: MethodDELETE, Path: "/profiles/{profile}/parentalControl/categories/{id}", Group: "parental_control", Summary: "Remove a content category from parental control.", Destructive: true},
+			{OperationID: "get_parental_recreation", Method: MethodGET, Path: "/profiles/{profile}/parentalControl/recreation", Group: "parental_control", Summary: "Get recreation time schedule and timezone."},
+			{OperationID: "update_parental_recreation", Method: MethodPATCH, Path: "/profiles/{profile}/parentalControl/recreation", Group: "parental_control", Summary: "Update recreation time schedule and timezone.", Body: "{ times?: object, timezone?: string }", Destructive: true},
+
+			// Denylist
+			{OperationID: "list_denylist", Method: MethodGET, Path: "/profiles/{profile}/denylist", Group: "denylist", Summary: "List all domains in the denylist."},
+			{OperationID: "replace_denylist", Method: MethodPUT, Path: "/profiles/{profile}/denylist", Group: "denylist", Summary: "Replace the entire denylist.", Body: "[{ id: string, active?: boolean }]", Destructive: true},
+			{OperationID: "add_denylist", Method: MethodPOST, Path: "/profiles/{profile}/denylist", Group: "denylist", Summary: "Add a domain to the denylist.", Body: "{ id: string, active?: boolean }", Destructive: true},
+			{OperationID: "update_denylist", Method: MethodPATCH, Path: "/profiles/{profile}/denylist/{id}", Group: "denylist", Summary: "Enable or disable a domain in the denylist.", Body: "{ active: boolean }", Destructive: true},
+			{OperationID: "delete_denylist", Method: MethodDELETE, Path: "/profiles/{profile}/denylist/{id}", Group: "denylist", Summary: "Remove a domain from the denylist.", Destructive: true},
+
+			// Allowlist
+			{OperationID: "list_allowlist", Method: MethodGET, Path: "/profiles/{profile}/allowlist", Group: "allowlist", Summary: "List all domains in the allowlist."},
+			{OperationID: "replace_allowlist", Method: MethodPUT, Path: "/profiles/{profile}/allowlist", Group: "allowlist", Summary: "Replace the entire allowlist.", Body: "[{ id: string, active?: boolean }]", Destructive: true},
+			{OperationID: "add_allowlist", Method: MethodPOST, Path: "/profiles/{profile}/allowlist", Group: "allowlist", Summary: "Add a domain to the allowlist.", Body: "{ id: string, active?: boolean }", Destructive: true},
+			{OperationID: "update_allowlist", Method: MethodPATCH, Path: "/profiles/{profile}/allowlist/{id}", Group: "allowlist", Summary: "Enable or disable a domain in the allowlist.", Body: "{ active: boolean }", Destructive: true},
+			{OperationID: "delete_allowlist", Method: MethodDELETE, Path: "/profiles/{profile}/allowlist/{id}", Group: "allowlist", Summary: "Remove a domain from the allowlist.", Destructive: true},
+
+			// Rewrites
+			{OperationID: "list_rewrites", Method: MethodGET, Path: "/profiles/{profile}/rewrites", Group: "rewrites", Summary: "List custom DNS rewrites."},
+			{OperationID: "add_rewrite", Method: MethodPOST, Path: "/profiles/{profile}/rewrites", Group: "rewrites", Summary: "Create a custom DNS rewrite.", Body: "{ name: string, content: string }", Destructive: true},
+			{OperationID: "delete_rewrite", Method: MethodDELETE, Path: "/profiles/{profile}/rewrites/{id}", Group: "rewrites", Summary: "Delete a custom DNS rewrite by ID.", Destructive: true},
+
+			// Settings & Setup
+			{OperationID: "get_settings", Method: MethodGET, Path: "/profiles/{profile}/settings", Group: "settings", Summary: "Get profile settings (logs, blockPage, performance, web3)."},
+			{OperationID: "get_settings_logs", Method: MethodGET, Path: "/profiles/{profile}/settings/logs", Group: "settings", Summary: "Get query logging settings (enabled, drop, retention, location)."},
+			{OperationID: "update_settings_logs", Method: MethodPATCH, Path: "/profiles/{profile}/settings/logs", Group: "settings", Summary: "Update query logging settings.", Body: "{ enabled?: boolean, drop?: { ip?: boolean, domain?: boolean }, retention?: number, location?: string }", Destructive: true},
+			{OperationID: "get_settings_blockpage", Method: MethodGET, Path: "/profiles/{profile}/settings/blockPage", Group: "settings", Summary: "Get block page settings."},
+			{OperationID: "update_settings_blockpage", Method: MethodPATCH, Path: "/profiles/{profile}/settings/blockPage", Group: "settings", Summary: "Enable or disable the block page.", Body: "{ enabled: boolean }", Destructive: true},
+			{OperationID: "get_settings_performance", Method: MethodGET, Path: "/profiles/{profile}/settings/performance", Group: "settings", Summary: "Get performance settings (ecs, cacheBoost, cnameFlattening)."},
+			{OperationID: "update_settings_performance", Method: MethodPATCH, Path: "/profiles/{profile}/settings/performance", Group: "settings", Summary: "Update performance settings.", Body: "{ ecs?: boolean, cacheBoost?: boolean, cnameFlattening?: boolean }", Destructive: true},
+			{OperationID: "get_settings_web3", Method: MethodGET, Path: "/profiles/{profile}/settings/web3", Group: "settings", Summary: "Get Web3 resolution settings."},
+			{OperationID: "update_settings_web3", Method: MethodPATCH, Path: "/profiles/{profile}/settings/web3", Group: "settings", Summary: "Enable or disable Web3 resolution.", Body: "{ enabled: boolean }", Destructive: true},
+			{OperationID: "get_setup", Method: MethodGET, Path: "/profiles/{profile}/setup", Group: "settings", Summary: "Get profile DNS setup details (IPv4/IPv6 servers, linked IP, DDNS, endpoints)."},
+
+			// Analytics
+			{OperationID: "analytics_status", Method: MethodGET, Path: "/profiles/{profile}/analytics/status", Group: "analytics", Summary: "Get query counts by status (default, blocked, allowed).", Query: []string{"from", "to", "device"}},
+			{OperationID: "analytics_status_series", Method: MethodGET, Path: "/profiles/{profile}/analytics/status;series", Group: "analytics", Summary: "Get time-series query counts by status.", Query: []string{"from", "to", "device", "interval"}},
+			{OperationID: "analytics_reasons", Method: MethodGET, Path: "/profiles/{profile}/analytics/reasons", Group: "analytics", Summary: "Get top blocking reasons.", Query: []string{"from", "to", "device", "limit", "cursor"}},
+			{OperationID: "analytics_domains", Method: MethodGET, Path: "/profiles/{profile}/analytics/domains", Group: "analytics", Summary: "Get top queried or blocked domains.", Query: []string{"from", "to", "device", "status", "root", "limit", "cursor"}},
+			{OperationID: "analytics_devices", Method: MethodGET, Path: "/profiles/{profile}/analytics/devices", Group: "analytics", Summary: "Get query counts grouped by device.", Query: []string{"from", "to", "limit", "cursor"}},
+			{OperationID: "analytics_ips", Method: MethodGET, Path: "/profiles/{profile}/analytics/ips", Group: "analytics", Summary: "Get query counts grouped by client IP.", Query: []string{"from", "to", "device", "limit", "cursor"}},
+			{OperationID: "analytics_protocols", Method: MethodGET, Path: "/profiles/{profile}/analytics/protocols", Group: "analytics", Summary: "Get query counts grouped by DNS protocol.", Query: []string{"from", "to", "device"}},
+			{OperationID: "analytics_query_types", Method: MethodGET, Path: "/profiles/{profile}/analytics/queryTypes", Group: "analytics", Summary: "Get query counts grouped by DNS record type.", Query: []string{"from", "to", "device", "limit", "cursor"}},
+			{OperationID: "analytics_ip_versions", Method: MethodGET, Path: "/profiles/{profile}/analytics/ipVersions", Group: "analytics", Summary: "Get query counts grouped by IP version (IPv4/IPv6).", Query: []string{"from", "to", "device"}},
+			{OperationID: "analytics_dnssec", Method: MethodGET, Path: "/profiles/{profile}/analytics/dnssec", Group: "analytics", Summary: "Get query counts grouped by DNSSEC validation status.", Query: []string{"from", "to", "device"}},
+			{OperationID: "analytics_encryption", Method: MethodGET, Path: "/profiles/{profile}/analytics/encryption", Group: "analytics", Summary: "Get query counts grouped by encrypted vs unencrypted transport.", Query: []string{"from", "to", "device"}},
+			{OperationID: "analytics_destinations", Method: MethodGET, Path: "/profiles/{profile}/analytics/destinations", Group: "analytics", Summary: "Get query counts grouped by destination country or company.", Query: []string{"from", "to", "device", "type", "limit", "cursor"}},
+
+			// Logs
+			{OperationID: "list_logs", Method: MethodGET, Path: "/profiles/{profile}/logs", Group: "logs", Summary: "Search and inspect recent DNS query logs with cursor pagination.", Query: []string{"from", "to", "device", "status", "search", "raw", "sort", "limit", "cursor"}},
+			{OperationID: "download_logs", Method: MethodGET, Path: "/profiles/{profile}/logs/download", Group: "logs", Summary: "Get a CSV download URL for query logs (pass redirect=0 for JSON URL).", Query: []string{"redirect"}},
+			{OperationID: "clear_logs", Method: MethodDELETE, Path: "/profiles/{profile}/logs", Group: "logs", Summary: "Permanently clear all stored query logs for a profile.", Destructive: true},
+		},
+	},
 }
 
 // CatalogFor returns the API catalog for a service ID.

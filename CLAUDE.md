@@ -21,7 +21,7 @@ CI runs `go vet`, `go test -race`, and `go build` before building Docker images:
 
 ## Architecture
 
-The server is a **stateless Go HTTP server** (`net/http`) that wraps personal self-hosted APIs (Miniflux, Karakeep, SearXNG, Proxmox, AdGuard Home, TelltaleDNS, plus optional Proxmox SSH) behind authenticated MCP endpoints (`/mcp` for admin, `/mcp/read` for read-only).
+The server is a **stateless Go HTTP server** (`net/http`) that wraps personal self-hosted and cloud APIs (Miniflux, Karakeep, SearXNG, Proxmox, AdGuard Home, TelltaleDNS, NextDNS, plus optional Proxmox SSH) behind authenticated MCP endpoints (`/mcp` for admin, `/mcp/read` for read-only).
 
 **Primary MCP request flow:**
 
