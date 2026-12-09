@@ -28,6 +28,18 @@ func browserMatches(req *http.Request, txn, hash string) bool {
 	return SHA256Base64URL(c.Value) == hash
 }
 
+// consentOriginAllowed accepts the consent POST only when the browser marks it
+// as same-origin: an exact Origin match, or, when the browser withholds the
+// origin ("null" or absent, e.g. under a strict referrer policy), the
+// browser-set Sec-Fetch-Site: same-origin header that page script cannot forge.
+func consentOriginAllowed(req *http.Request, expected string) bool {
+	origin := req.Header.Get("Origin")
+	if origin != "" && origin != "null" {
+		return origin == expected
+	}
+	return req.Header.Get("Sec-Fetch-Site") == "same-origin"
+}
+
 // BeginAuthorize handles GET /oauth/authorize: validates client, redirect URI,
 // PKCE S256, resource indicator, and admin client pinning, then sets the
 // browser-bound cookie and renders the consent page.
@@ -207,7 +219,12 @@ func (s *Store) BeginAuthorize(w http.ResponseWriter, req *http.Request, cfg Con
 // header and per-transaction browser cookie before 303-redirecting to PocketID.
 func (s *Store) ApproveAuthorize(w http.ResponseWriter, req *http.Request, cfg Config) {
 	baseParsed, err := url.Parse(BaseURL(cfg, req))
-	if req.Method != http.MethodPost || err != nil || req.Header.Get("Origin") != services.URLOrigin(baseParsed) {
+	if req.Method != http.MethodPost || err != nil || !consentOriginAllowed(req, services.URLOrigin(baseParsed)) {
+		logger.Log(logger.LevelInfo, "oauth_authorize_bad_origin", map[string]any{
+			"origin":       req.Header.Get("Origin"),
+			"secFetchSite": req.Header.Get("Sec-Fetch-Site"),
+			"expected":     services.URLOrigin(baseParsed),
+		})
 		RenderAuthorizeError(w, "Invalid consent origin.")
 		return
 	}
