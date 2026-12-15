@@ -2,7 +2,7 @@
 
 # Pinned by digest so a rebuild cannot pick up a different image under the
 # same tag; Dependabot proposes digest bumps (.github/dependabot.yml).
-FROM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
+FROM golang:1.27-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS builder
 WORKDIR /build
 
 RUN apk add --no-cache ca-certificates tzdata \
