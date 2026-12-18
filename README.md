@@ -28,7 +28,7 @@ Proxmox additionally supports optional SSH shell tools, so an agent can maintain
 
 ## Local development
 
-Requires Go 1.27.4 or later, as specified in `go.mod`.
+Requires Go 1.27.5 or later, as specified in `go.mod`.
 
 ```bash
 cp .env.example .env
