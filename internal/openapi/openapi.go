@@ -46,10 +46,10 @@ type tagItem struct {
 
 // Spec represents the generated OpenAPI 3.0.3 specification.
 type Spec struct {
-	OpenAPI string                        `json:"openapi"`
-	Info    map[string]string             `json:"info"`
-	Servers []map[string]string           `json:"servers"`
-	Tags    []tagItem                     `json:"tags"`
+	OpenAPI string                          `json:"openapi"`
+	Info    map[string]string               `json:"info"`
+	Servers []map[string]string             `json:"servers"`
+	Tags    []tagItem                       `json:"tags"`
 	Paths   map[string]map[string]operation `json:"paths"`
 }
 

@@ -43,12 +43,12 @@ The HTTP server also exposes `/health`, `/icon.svg`, RFC 9728/8414 OAuth discove
 - `internal/logger/` — Structured JSON logging controlled by `MCP_LOG_LEVEL`.
 - `internal/ratelimit/` — In-memory per-IP fixed-window rate limits (`oauth_*`, `mcp`, `mcp_auth_failure`) with `MCP_TRUST_PROXY`, `MCP_TRUSTED_IP_HEADER`, and socket IP fallback.
 - `internal/fieldfilter/` — Dotted-path JSON `fields` projection with prototype-pollution segment blocking and Miniflux `{ total, entries }` awareness.
-- `internal/services/` — `types.go`, declarative `registry.go` (`IsPrivateHost`, `FromRegistryEntry`), `catalog.go` (`APICatalogs`), and hardened HTTP upstream client `client.go` (`CallService`, blocked/read-tier headers, manual same-origin redirects max 3 hops, 10 MiB response cap, per-service `InsecureTLS`).
+- `internal/services/` — `types.go`, declarative `registry.go` (`IsPrivateHost`, `FromRegistryEntry`), `catalog.go` (`APICatalogs`), and hardened HTTP upstream client (`client.go`, `url.go`, `headers.go`, `request.go`, `response.go`) (`CallService`, blocked/read-tier headers, manual same-origin redirects max 3 hops, 10 MiB response cap, per-service `InsecureTLS`).
 - `internal/openapi/` — OpenAPI 3.0.3 spec generation and SRI-pinned Swagger UI (`SwaggerUICSP`).
-- `internal/ssh/` — `golang.org/x/crypto/ssh` Proxmox node/LXC execution (`client.go`), shell quoting & redaction (`shell.go`), detached background jobs (`jobs.go`), fail-closed TOFU host-key pinning (`knownhosts.go`), and types (`types.go`).
-- `internal/oauth/` — OAuth 2.1 bridge + PocketID OIDC/JWKS client (`github.com/go-jose/go-jose/v4`): `state.go`, `metadata.go`, `authorize.go`, `tokens.go`, `pocketid.go`, `redirecturi.go`, `adminclients.go`, `sessions.go`, `views.go`, `shared.go`, and SSRF-guarded Client ID Metadata Document fetching (`cimd.go`).
-- `internal/mcp/` — Stateless MCP Streamable HTTP JSON-RPC 2.0 server (`server.go`), dual-era protocol handling — versions, `_meta`, `Mcp-*` header validation (`protocol.go`), tool registration (`tools.go`), read-tier endpoint & URL allowlist (`readpolicy.go`), and response helpers (`shared.go`).
-- `internal/server/` — Pure HTTP router and middleware (`NewHandler`).
+- `internal/ssh/` — `golang.org/x/crypto/ssh` Proxmox node/LXC execution (`client.go`, `credentials.go`, `handshake.go`, `output.go`), shell quoting & redaction (`shell.go`), detached background jobs (`jobs.go`), fail-closed TOFU host-key pinning (`knownhosts.go`), and types (`types.go`).
+- `internal/oauth/` — OAuth 2.1 bridge + PocketID OIDC/JWKS client (`github.com/go-jose/go-jose/v4`): `state.go`, `persistence.go`, `metadata.go`, `authorize.go`, `tokens.go`, `pocketid.go`, `redirecturi.go`, `adminclients.go`, `sessions.go`, `views.go`, `shared.go`, and SSRF-guarded Client ID Metadata Document fetching (`cimd.go`).
+- `internal/mcp/` — Stateless MCP Streamable HTTP JSON-RPC 2.0 server (`server.go`), dual-era protocol handling — versions, `_meta`, `Mcp-*` header validation (`protocol.go`), tool registration (`tools.go`), shared arguments and schemas (`tools_args.go`, `tools_schema.go`), handlers (`tools_service.go`, `tools_sessions.go`, `tools_ssh.go`, `tools_status.go`), read-tier endpoint & URL allowlist (`readpolicy.go`), and response helpers (`shared.go`).
+- `internal/server/` — HTTP server construction and dispatch (`server.go`), request guards and rate limits (`middleware.go`), tier authentication (`auth.go`), public, OAuth, documentation and MCP handlers (`routes_*.go`).
 
 ## Adding a new service
 

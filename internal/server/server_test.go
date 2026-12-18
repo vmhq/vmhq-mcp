@@ -309,3 +309,29 @@ func TestTierAccessAdminPinningAuthFailureRateLimitAndMCPFlow(t *testing.T) {
 		t.Fatalf("expected 413 with security headers, got %d", rec.Code)
 	}
 }
+
+func TestOAuthRouteDispatch(t *testing.T) {
+	h := newTestServer(t, newTestConfig(nil), nil)
+	for _, tc := range []struct {
+		method, path string
+		code         int
+		want         string
+	}{
+		{"POST", "/oauth/register", 400, "invalid_redirect_uris"},
+		{"GET", "/oauth/authorize", 400, "Identity provider is not configured"},
+		{"POST", "/oauth/authorize", 400, "Invalid consent origin"},
+		{"GET", "/oauth/callback?error=denied", 400, "denied the sign-in"},
+		{"POST", "/oauth/token", 400, "unsupported_grant_type"},
+		{"POST", "/oauth/revoke", 400, "invalid_request"},
+		{"GET", "/oauth/token", 404, "not_found"},
+		{"POST", "/oauth/callback", 404, "not_found"},
+		{"GET", "/oauth/unknown", 404, "not_found"},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != tc.code || !strings.Contains(rec.Body.String(), tc.want) {
+			t.Errorf("%s %s: got %d, expected %d containing %q", tc.method, tc.path, rec.Code, tc.code, tc.want)
+		}
+	}
+}

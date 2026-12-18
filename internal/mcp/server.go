@@ -57,9 +57,8 @@ type Server struct {
 	httpTransport     http.RoundTripper
 	sshRunner         SSHRunner
 
-	tools      []registeredTool
 	toolDefs   []ToolDefinition
-	toolByName map[string]registeredTool
+	toolByName map[string]ToolHandler
 }
 
 // NewServer constructs an MCP Server with all tools pre-registered for the tier.
@@ -88,13 +87,9 @@ func NewServer(opts ServerOptions) *Server {
 		allowedOrigins:    opts.AllowedOrigins,
 		httpTransport:     opts.HTTPTransport,
 		sshRunner:         runner,
-		toolByName:        make(map[string]registeredTool),
+		toolByName:        make(map[string]ToolHandler),
 	}
 	s.registerAllTools()
-	s.toolDefs = make([]ToolDefinition, len(s.tools))
-	for i, t := range s.tools {
-		s.toolDefs[i] = t.def
-	}
 	return s
 }
 
@@ -107,14 +102,14 @@ func (s *Server) Tools() []ToolDefinition {
 
 // CallTool invokes a registered tool directly by name (useful in unit tests).
 func (s *Server) CallTool(ctx context.Context, reqCtx RequestContext, name string, args map[string]any) (ToolResult, bool) {
-	t, ok := s.toolByName[name]
+	handler, ok := s.toolByName[name]
 	if !ok {
 		return ToolResult{}, false
 	}
 	if args == nil {
 		args = map[string]any{}
 	}
-	return t.handler(ctx, reqCtx, args), true
+	return handler(ctx, reqCtx, args), true
 }
 
 type jsonRPCRequest struct {

@@ -279,3 +279,62 @@ func TestCallServiceKeepsUpstreamStatusText(t *testing.T) {
 type statusRT func(*http.Request) (*http.Response, error)
 
 func (f statusRT) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestCallServiceRequestBodyAndRedirects(t *testing.T) {
+	t.Setenv("MCP_LOG_LEVEL", "silent")
+	svc := ServiceDefinition{ID: ServiceMiniflux, BaseURL: "https://service.example"}
+	for _, tc := range []struct {
+		body              any
+		contentType, want string
+	}{
+		{map[string]any{"name": "test"}, "application/json", `{"name":"test"}`},
+		{"test", "text/plain", "test"},
+	} {
+		calls := 0
+		transport := statusRT(func(req *http.Request) (*http.Response, error) {
+			calls++
+			body, err := io.ReadAll(req.Body)
+			if err != nil || string(body) != tc.want || req.Header.Get("Content-Type") != tc.contentType {
+				t.Errorf("unexpected payload %q, headers %v, err %v", body, req.Header, err)
+			}
+			rec := httptest.NewRecorder()
+			rec.Header().Set("Location", "/target")
+			rec.WriteHeader(http.StatusTemporaryRedirect)
+			return rec.Result(), nil
+		})
+		input := RequestInput{Method: MethodPOST, Path: "/submit", Body: tc.body}
+		if tc.contentType == "text/plain" {
+			input.Headers = map[string]string{"Content-Type": tc.contentType}
+		}
+		got := CallService(t.Context(), svc, input, CallOptions{Transport: transport})
+		if calls != 1 || !got.IsResponse() || got.Response.Status != 307 || got.Error == nil || got.Error.Retryable {
+			t.Fatalf("unexpected redirect handling: %+v", got)
+		}
+	}
+}
+
+func TestCallServiceFailures(t *testing.T) {
+	t.Setenv("MCP_LOG_LEVEL", "silent")
+	svc := ServiceDefinition{ID: ServiceMiniflux, BaseURL: "https://service.example"}
+	for _, tc := range []struct {
+		body  any
+		err   error
+		want  NormalizedErrorType
+		retry bool
+	}{
+		{make(chan int), nil, ErrInvalidRequest, false},
+		{nil, context.DeadlineExceeded, ErrUpstreamTimeout, true},
+		{nil, io.ErrUnexpectedEOF, ErrUpstreamNetworkError, true},
+	} {
+		transport := statusRT(func(*http.Request) (*http.Response, error) {
+			if tc.err == nil {
+				t.Fatal("invalid body reached transport")
+			}
+			return nil, tc.err
+		})
+		got := CallService(t.Context(), svc, RequestInput{Method: MethodPOST, Path: "/submit", Body: tc.body}, CallOptions{Transport: transport})
+		if got.IsResponse() || got.Error == nil || got.Error.Type != tc.want || got.Error.Retryable != tc.retry {
+			t.Errorf("expected %s, got %+v", tc.want, got.Error)
+		}
+	}
+}

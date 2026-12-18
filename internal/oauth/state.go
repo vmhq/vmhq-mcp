@@ -1,18 +1,14 @@
 package oauth
 
 import (
-	"encoding/json"
 	"math"
 	"net/http"
-	"os"
 	"slices"
 	"sort"
 	"sync"
 	"time"
 
-	"github.com/vmhq/vmhq-mcp/internal/atomicfile"
 	"github.com/vmhq/vmhq-mcp/internal/env"
-	"github.com/vmhq/vmhq-mcp/internal/logger"
 )
 
 const (
@@ -121,16 +117,16 @@ type Store struct {
 	refreshTokens         map[string]*StoredRefreshToken
 	consumedRefreshTokens map[string]*ConsumedRefreshToken
 
-	statePath       string // optional override; empty reads MCP_OAUTH_STATE_PATH dynamically
-	tokenTTLS       int64
-	refreshTTLS     int64
-	sessionMaxS     int64
-	clientTTLMs     int64
-	nowMs           func() int64
-	pocketID        *PocketIDClient
-	cimd            *CIMDFetcher
-	stopPrune       chan struct{}
-	closeOnce       sync.Once
+	statePath   string // optional override; empty reads MCP_OAUTH_STATE_PATH dynamically
+	tokenTTLS   int64
+	refreshTTLS int64
+	sessionMaxS int64
+	clientTTLMs int64
+	nowMs       func() int64
+	pocketID    *PocketIDClient
+	cimd        *CIMDFetcher
+	stopPrune   chan struct{}
+	closeOnce   sync.Once
 }
 
 // StoreOptions configures a new OAuth Store.
@@ -171,21 +167,15 @@ func NewStore(opts StoreOptions) (*Store, error) {
 	}
 
 	s := &Store{
-		clients:               make(map[string]*RegisteredClient),
-		codes:                 make(map[string]*AuthorizationCode),
-		pendingAuth:           make(map[string]*PendingAuth),
-		accessTokens:          make(map[string]*StoredToken),
-		refreshTokens:         make(map[string]*StoredRefreshToken),
-		consumedRefreshTokens: make(map[string]*ConsumedRefreshToken),
-		statePath:             opts.StatePath,
-		tokenTTLS:             int64(tokenTTLS),
-		refreshTTLS:           int64(refreshTTLS),
-		sessionMaxS:           int64(sessionMaxS),
-		clientTTLMs:           clientTTLMs,
-		nowMs:                 func() int64 { return time.Now().UnixMilli() },
-		pocketID:              pClient,
-		cimd:                  NewCIMDFetcher(opts.CIMDTransport),
-		stopPrune:             make(chan struct{}),
+		statePath:   opts.StatePath,
+		tokenTTLS:   int64(tokenTTLS),
+		refreshTTLS: int64(refreshTTLS),
+		sessionMaxS: int64(sessionMaxS),
+		clientTTLMs: clientTTLMs,
+		nowMs:       func() int64 { return time.Now().UnixMilli() },
+		pocketID:    pClient,
+		cimd:        NewCIMDFetcher(opts.CIMDTransport),
+		stopPrune:   make(chan struct{}),
 	}
 
 	s.loadLocked()
@@ -211,131 +201,6 @@ func (s *Store) pruneLoop() {
 			return
 		}
 	}
-}
-
-func (s *Store) resolvedStatePath() string {
-	if s.statePath != "" {
-		return s.statePath
-	}
-	if p := os.Getenv("MCP_OAUTH_STATE_PATH"); p != "" {
-		return p
-	}
-	return "./data/oauth-state.json"
-}
-
-// persistedState matches the exact JSON schema written by the original Bun/TS server
-// (arrays of [key, value] tuples) so existing production data files migrate seamlessly.
-type persistedState struct {
-	Clients               [][2]json.RawMessage `json:"clients"`
-	AuthorizationCodes    [][2]json.RawMessage `json:"authorizationCodes"`
-	AccessTokens          [][2]json.RawMessage `json:"accessTokens"`
-	RefreshTokens         [][2]json.RawMessage `json:"refreshTokens"`
-	ConsumedRefreshTokens [][2]json.RawMessage `json:"consumedRefreshTokens"`
-}
-
-func (s *Store) loadLocked() {
-	raw, err := os.ReadFile(s.resolvedStatePath())
-	if err != nil {
-		return // fresh start
-	}
-	var saved persistedState
-	if err := json.Unmarshal(raw, &saved); err != nil {
-		return
-	}
-
-	now := s.nowMs()
-	for _, pair := range saved.Clients {
-		var id string
-		var c RegisteredClient
-		if json.Unmarshal(pair[0], &id) != nil || json.Unmarshal(pair[1], &c) != nil {
-			continue
-		}
-		if c.ClientIDIssuedAt <= 0 {
-			c.ClientIDIssuedAt = now / 1000
-		}
-		s.clients[id] = &c
-	}
-
-	for _, pair := range saved.AuthorizationCodes {
-		var code string
-		var ac AuthorizationCode
-		if json.Unmarshal(pair[0], &code) != nil || json.Unmarshal(pair[1], &ac) != nil {
-			continue
-		}
-		if ac.ExpiresAt > now {
-			s.codes[code] = &ac
-		}
-	}
-
-	for _, pair := range saved.AccessTokens {
-		var hash string
-		var tok StoredToken
-		// Legacy numeric format (expiresAt only) fails object unmarshal and is dropped.
-		if json.Unmarshal(pair[0], &hash) != nil || json.Unmarshal(pair[1], &tok) != nil {
-			continue
-		}
-		if tok.ExpiresAt > now {
-			s.accessTokens[hash] = &tok
-		}
-	}
-
-	for _, pair := range saved.RefreshTokens {
-		var hash string
-		var tok StoredRefreshToken
-		if json.Unmarshal(pair[0], &hash) != nil || json.Unmarshal(pair[1], &tok) != nil {
-			continue
-		}
-		if tok.ExpiresAt > now {
-			s.refreshTokens[hash] = &tok
-		}
-	}
-
-	for _, pair := range saved.ConsumedRefreshTokens {
-		var hash string
-		var entry ConsumedRefreshToken
-		if json.Unmarshal(pair[0], &hash) != nil || json.Unmarshal(pair[1], &entry) != nil {
-			continue
-		}
-		if entry.ExpiresAt > now {
-			s.consumedRefreshTokens[hash] = &entry
-		}
-	}
-}
-
-func encodeMapEntries[V any](m map[string]*V) [][2]any {
-	out := make([][2]any, 0, len(m))
-	for k, v := range m {
-		out = append(out, [2]any{k, v})
-	}
-	return out
-}
-
-func (s *Store) saveLocked() {
-	payload := map[string]any{
-		"clients":               encodeMapEntries(s.clients),
-		"authorizationCodes":    encodeMapEntries(s.codes),
-		"accessTokens":          encodeMapEntries(s.accessTokens),
-		"refreshTokens":         encodeMapEntries(s.refreshTokens),
-		"consumedRefreshTokens": encodeMapEntries(s.consumedRefreshTokens),
-	}
-	if err := atomicfile.WriteJSONAtomic(s.resolvedStatePath(), payload, false); err != nil {
-		logger.Log(logger.LevelError, "oauth_state_persist_failed", map[string]any{
-			"error": err.Error(),
-		})
-	}
-}
-
-// Reload clears in-memory state and reloads from disk.
-func (s *Store) Reload() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.clients = make(map[string]*RegisteredClient)
-	s.codes = make(map[string]*AuthorizationCode)
-	s.pendingAuth = make(map[string]*PendingAuth)
-	s.accessTokens = make(map[string]*StoredToken)
-	s.refreshTokens = make(map[string]*StoredRefreshToken)
-	s.consumedRefreshTokens = make(map[string]*ConsumedRefreshToken)
-	s.loadLocked()
 }
 
 // PruneExpired drops expired codes, pending authorizations, tokens, consumed
